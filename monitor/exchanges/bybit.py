@@ -144,9 +144,10 @@ class BybitClient:
                 "withdraw": bool(perms.get("Wallet")) and any("Withdraw" in str(x) for x in perms.get("Wallet") or []),
                 "permissions": {k: v for k, v in perms.items() if v}}
 
-    def price_range(self, coin: str, start_ms: int, end_ms: int) -> Optional[tuple[float, float]]:
-        """구간 1분봉의 (최고가, 최저가). 공개 시세라 서명하지 않음."""
-        params = {"category": "linear", "symbol": coin_to_symbol(coin), "interval": "1",
+    def price_range(self, coin: str, start_ms: int, end_ms: int,
+                    interval_min: int = 1) -> Optional[tuple[float, float]]:
+        """구간 분봉의 (최고가, 최저가). 공개 시세라 서명하지 않음. interval_min: 1·5·15·60·240"""
+        params = {"category": "linear", "symbol": coin_to_symbol(coin), "interval": str(int(interval_min)),
                   "start": int(start_ms), "end": int(end_ms), "limit": 1000}
         try:
             resp = self.session.get(f"{BASE_URL}/v5/market/kline?{urlencode(params)}", timeout=self.timeout)

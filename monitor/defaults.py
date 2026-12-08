@@ -38,9 +38,14 @@ DEFAULTS: dict[str, Any] = {
         "overconfident": {"win_streak": 3, "size_multiple": 1.5},
         # 본전 알림(감점 없음): 평단 대비 min_loss_pct % 이상 불리했다가, 또는 min_profit_pct % 이상 유리했다가
         # 평단 ± tolerance_pct % 로 돌아오면 알림 (from_profit: 이익 → 본전 알림 켜기)
+        # 같은 코인·방향은 거래소가 달라도 cooldown_min 분 안에 한 번만 알림
         "breakeven": {"enabled": True, "min_loss_pct": 1.0, "min_profit_pct": 1.0, "from_profit": True,
-                      "tolerance_pct": 0.05},
+                      "tolerance_pct": 0.05, "cooldown_min": 180},
+        # 운 좋은 승리(감점 없는 표시): 수익으로 끝났지만 중간에 자본의 mae_pct % 이상 잃을 뻔한 매매
+        "lucky": {"mae_pct": 5},
     },
+    # 같은 포지션(거래소·코인)의 경고는 bundle_min 분 동안 한 팝업에 묶음 (새 창 대신 내용만 갱신)
+    "alerts": {"bundle_min": 10},
     "ui": {"theme": "akira"},
     "update": {"auto": True},           # 새 버전이 있으면 자동 설치 후 재시작 (False: 확인만)           # akira | lime | ocean (앱의 테마 메뉴에서 바꾸면 data 폴더에 저장)
     "score": {
@@ -49,7 +54,7 @@ DEFAULTS: dict[str, Any] = {
         "penalty": {
             "leverage": 10,
             "account_leverage": 10,
-            "no_stop": 15,
+            "no_stop": 5,                # 손절이 없으면 1회 리스크(청산가까지 손실)로도 따로 잡힘
             "stop_moved": 20,
             "stop_removed": 20,
             "stop_breach": 25,

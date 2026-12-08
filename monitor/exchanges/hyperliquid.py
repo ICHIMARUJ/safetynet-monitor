@@ -73,10 +73,12 @@ class HyperliquidClient:
             raise HyperliquidError("Hyperliquid 응답이 JSON 이 아님") from e
 
     # ------------------------------------------------------------ 시세
-    def price_range(self, coin: str, start_ms: int, end_ms: int) -> Optional[tuple[float, float]]:
-        """구간 1분봉의 (최고가, 최저가). 데이터가 없으면 None."""
+    def price_range(self, coin: str, start_ms: int, end_ms: int,
+                    interval_min: int = 1) -> Optional[tuple[float, float]]:
+        """구간 분봉의 (최고가, 최저가). 데이터가 없으면 None. interval_min: 1·5·15·60·240"""
+        iv = {1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h"}.get(int(interval_min), "1m")
         raw = self._post({"type": "candleSnapshot",
-                          "req": {"coin": coin, "interval": "1m", "startTime": int(start_ms),
+                          "req": {"coin": coin, "interval": iv, "startTime": int(start_ms),
                                   "endTime": int(end_ms)}})
         return candle_range([(c.get("h"), c.get("l")) for c in raw or []])
 

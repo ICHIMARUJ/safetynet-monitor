@@ -22,13 +22,15 @@ from datetime import date, timedelta
 
 from monitor.breakeven import BreakevenWatch
 from monitor.config import ROOT, data_dir, load_events, max_leverage_for
-from monitor.history import summary
+from monitor.history import grade_summary, summary, trade_rows
+from monitor.report import iso_week, weekly
 from monitor import journal as jn
-from monitor.trades import Trade, build_trades, link_violations
+from monitor.excursion import ExcursionBook, is_lucky
+from monitor.trades import Trade, build_trades, dedupe_past_penalties, grade_of, link_violations
 from monitor.mistakes import KINDS, REST_DAY_KEY, RULE_LABEL, kind_of
-from monitor.models import AccountSnapshot
+from monitor.models import AccountSnapshot, coin_base, combined_positions
 from monitor.retro import run_retro
-from monitor.rules import DAY_MS, RuleEngine, day_label, day_start_ms, score_for_day
+from monitor.rules import DAY_MS, ONCE_RULES, RuleEngine, day_label, day_start_ms, score_for_day, worst_case
 from monitor.store import Plan, Store, Violation
 from plan import validate
 from run import backfill, build_clients, poll
@@ -79,6 +81,8 @@ class Monitor(threading.Thread):
         self._journal_sent: dict[str, str] = {}          # 날짜 → 마지막으로 보낸 내용 (같은 값 반복 전송 방지)
         self._journal_at = 0.0
         self.breakeven: Optional[BreakevenWatch] = None
+        self.excursions: Optional[ExcursionBook] = None
+        self.clients: dict[str, Any] = {}
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
         self.view: dict[str, Any] = {"phase": "starting", "exchanges": {}, "positions": [],
@@ -117,9 +121,14 @@ class Monitor(threading.Thread):
         events = load_events(cfg)
         engine = RuleEngine(cfg, store, market=clients, events=events)
         self.breakeven = BreakevenWatch(cfg, store.get_kv("breakeven_state") or {})
+        self.excursions = ExcursionBook(store.get_kv("exc_live") or {}, store.get_kv("exc_done") or {})
+        self.clients = clients
         removed = store.cleanup_once()
         if removed:
             self.log(f"잘못 기록된 일 손실 한도 경고 {removed}건 정리")
+        fixed = dedupe_past_penalties(store, ONCE_RULES)
+        if fixed:
+            self.log(f"같은 포지션 반복 감점 {fixed}건을 0점으로 정리 (포지션당 규칙별 한 번만 감점)")
         hl = clients.get("hyperliquid")
         if hl is not None and hasattr(hl, "add_dex"):   # 과거에 거래한 HIP-3 마켓을 바로 조회 대상에
             for coin in store.coins("hyperliquid"):
@@ -157,15 +166,22 @@ class Monitor(threading.Thread):
             self._safe(self.on_violations, vs)
         # 본전 복귀 알림
         if self.breakeven is not None:
-            evs = self.breakeven.update([p for s in snaps for p in s.positions], ok)
+            evs = self.breakeven.update([p for s in snaps for p in s.positions], ok, now_ms())
             store.set_kv("breakeven_state", self.breakeven.state)
             for e in evs:
                 way = "이익→본전" if e.origin == "profit" else "손실→본전"
                 sign = "+" if e.origin == "profit" else "-"
-                self.log(f"본전 복귀 [{e.exchange}] {e.coin} {e.side} {way} 평단 {e.entry} (최대 {sign}{e.worst_pct}%)")
+                self.log(f"본전 복귀 [{','.join(e.exchanges) or e.exchange}] {e.coin} {e.side} {way} 평단 {e.entry} "
+                         f"(최대 {sign}{e.worst_pct}%, 오늘 {e.count_today}번째)")
                 self._safe(self.on_breakeven, e.__dict__)
+        # 매매 중 최대 역행 기록 + (처음 한 번) 최근 30일 매매 추정
+        equity = {s.exchange: s.equity for s in snaps}
+        if self.excursions is not None:
+            self.excursions.observe([p for s in snaps for p in s.positions], equity, ok, now_ms())
+            store.set_kv("exc_live", self.excursions.state)
+            self._mae_backfill(store, equity)
         # 거래 종료 → 감정·메모 입력창
-        self._closed_trades(store, snaps, new_fills)
+        self._closed_trades(store, snaps, new_fills, equity)
         # 구글 시트 일지 (10분마다, 바뀐 값만)
         self._journal_sync(store, view["total"]["equity"])
 
@@ -175,7 +191,30 @@ class Monitor(threading.Thread):
         except Exception:  # noqa: BLE001 - 알림 실패가 감시를 멈추지 않게
             self.log(traceback.format_exc())
 
-    def _closed_trades(self, store: Store, snaps: list[AccountSnapshot], new_fills: list) -> None:
+    def _mae_for(self, store: Store, t: Trade, equity: dict[str, float]) -> Optional[dict[str, Any]]:
+        if self.excursions is None or not t.closed:
+            return None
+        fills = [f for f in store.fills_between(t.start_ts, t.end_ts + 1)
+                 if f.exchange == t.exchange and f.coin == t.coin]
+        return self.excursions.record(t.exchange, t.coin, t.side, t.start_ts, t.end_ts, fills,
+                                      self.clients.get(t.exchange), equity.get(t.exchange, 0.0))
+
+    def _mae_backfill(self, store: Store, equity: dict[str, float]) -> None:
+        """감시 기록이 없는 최근 30일 매매의 최대 역행을 시세로 추정 (한 번만, 지금 자본 기준)."""
+        if store.get_kv("mae_backfill_v1") or self.excursions is None:
+            return
+        if set(self.clients) - set(equity):          # 거래소 하나라도 조회 실패 → 다음 주기에
+            return
+        since = now_ms() - 30 * DAY_MS
+        trades = [t for t in build_trades(store.fills_between(since - 3 * DAY_MS))
+                  if t.closed and t.end_ts >= since and t.exchange in equity][-80:]
+        n = sum(1 for t in trades if self._mae_for(store, t, equity) is not None)
+        store.set_kv("exc_done", self.excursions.done)
+        store.set_kv("mae_backfill_v1", True)
+        self.log(f"최근 30일 매매 {n}/{len(trades)}건의 최대 역행(MAE) 추정")
+
+    def _closed_trades(self, store: Store, snaps: list[AccountSnapshot], new_fills: list,
+                       equity: Optional[dict[str, float]] = None) -> None:
         touched = {(f.exchange, f.coin) for f in new_fills if f.action in ("close", "flip")}
         if not touched:
             return
@@ -191,11 +230,17 @@ class Monitor(threading.Thread):
                     continue
                 done.append(key)
                 self.pending_trades[key] = t
-                self.log(f"거래 종료 {key} {t.pnl:+.2f}")
+                mae = self._mae_for(store, t, equity or {})
+                if mae is not None and self.excursions is not None:
+                    store.set_kv("exc_done", self.excursions.done)
+                lucky = is_lucky(t.pnl, mae, float(self.cfg["rules"]["lucky"]["mae_pct"]))
+                self.log(f"거래 종료 {key} {t.pnl:+.2f}"
+                         + (f" (최대 역행 -${mae['mae_usd']:,.0f})" if mae else "") + (" · 운 좋은 승리" if lucky else ""))
                 if self.journal.prompt:
                     self._safe(self.on_trade_closed, {
                         "key": key, "exchange": exch, "coin": coin, "side": t.side, "pnl": round(t.pnl, 2),
                         "start": t.start_ts, "end": t.end_ts,
+                        "grade": grade_of(t, self.cfg["score"]["penalty"]), "mae": mae, "lucky": lucky,
                         "kinds": [{"kind": k, "label": KINDS[k]["label"], "accent": KINDS[k]["accent"]}
                                   for k in sorted(t.kinds)],
                         "emotions": jn.EMOTIONS, "journal": self.journal.ready})
@@ -208,16 +253,26 @@ class Monitor(threading.Thread):
         self._journal_at = time.time()
         today = date.today()
         res = None
-        for d, eq in ((today - timedelta(days=1), None), (today, equity)):
-            p = jn.daily_payload(store, d, eq)
+        # 실패한 날은 기억해 뒀다가 다음 주기에 다시 보낸다 (최근 7일까지)
+        failed = [x for x in (store.get_kv("journal_failed") or []) if x >= (today - timedelta(days=7)).isoformat()]
+        days = sorted({(today - timedelta(days=1)).isoformat(), today.isoformat(), *failed})
+        for iso in days:
+            d = date.fromisoformat(iso)
+            p = jn.daily_payload(store, d, equity if d == today else None)
             sig = json.dumps(p, sort_keys=True, ensure_ascii=False)
-            if not force and self._journal_sent.get(d.isoformat()) == sig:
+            if not force and self._journal_sent.get(iso) == sig and iso not in failed:
                 continue
             res = jn.post(j.url, {**p, "token": j.token})
             if res.get("ok"):
-                self._journal_sent[d.isoformat()] = sig
+                self._journal_sent[iso] = sig
+                failed = [x for x in failed if x != iso]
+                store.set_kv("journal_last_ok", now_ms())
             else:
-                self.log(f"일지 기록 실패 {d}: {res.get('error')}")
+                if iso not in failed:
+                    failed.append(iso)
+                store.set_kv("journal_last_err", {"ts": now_ms(), "day": iso, "error": str(res.get("error"))[:300]})
+                self.log(f"일지 기록 실패 {d}: {res.get('error')} (다음 주기에 다시 시도)")
+        store.set_kv("journal_failed", sorted(failed))
         return res
 
     def _build_view(self, engine: RuleEngine, store: Store, snaps: list[AccountSnapshot]) -> dict[str, Any]:
@@ -236,7 +291,9 @@ class Monitor(threading.Thread):
                 dist = p.liq_distance_pct()
                 stop = engine._stop_for(s, p)
                 plan = store.active_plan_for(p.exchange, p.coin, p.side)
+                w = worst_case(p, stop, plan.stop_px if plan else None, s.equity)
                 positions.append({
+                    "worst": w and {"loss": round(w[0], 2), "pct": round(w[1], 2), "basis": w[2], "px": w[3]},
                     "exchange": p.exchange, "coin": p.coin, "side": p.side, "size": p.size,
                     "entry": p.entry_px, "mark": p.mark_px, "upnl": p.upnl, "notional": p.notional,
                     "leverage": lev, "lev_limit": lim, "lev_warn": lev is not None and lev > lim,
@@ -245,7 +302,17 @@ class Monitor(threading.Thread):
                     "plan_id": plan.id if plan else None})
         eq = sum(a["equity"] for a in accounts)
         tot = sum(a["notional"] for a in accounts)
-        return {"positions": positions, "accounts": accounts, "notes": notes,
+        # 같은 코인·방향을 여러 거래소에 나눠 든 경우의 합산 (같은 가격 움직임에 함께 움직임)
+        combined = []
+        for g in combined_positions(snaps):
+            ws = [x["worst"] for x in positions
+                  if coin_base(x["coin"]) == g["coin"] and x["side"] == g["side"] and x["worst"]]
+            loss = sum(x["loss"] for x in ws)
+            combined.append({k: g[k] for k in ("coin", "side", "exchanges", "notional", "upnl", "equity", "leverage")}
+                            | {"of_total": g["notional"] / eq if eq > 0 else None,
+                               "worst_loss": round(loss, 2) if ws else None,
+                               "worst_pct": round(loss / eq * 100, 2) if ws and eq > 0 else None})
+        return {"positions": positions, "accounts": accounts, "notes": notes, "combined": combined,
                 "total": {"equity": eq, "notional": tot, "leverage": tot / eq if eq > 0 else None,
                           "lev_limit": lim_acc}}
 
@@ -296,8 +363,38 @@ class Api:
                        "daily_loss": cfg["rules"]["daily_loss_limit_pct"]},
             "exchanges_enabled": [n for n, c in cfg["exchanges"].items() if c.get("enabled")],
             "need_setup": self._need_setup(),
+            "trades": self._recent_trades(),
             "version": app_version(),
         }
+
+    def _recent_trades(self) -> dict[str, Any]:
+        """대시보드용 최근 매매 10건 (30초 캐시: 화면이 자주 부르므로)."""
+        c = getattr(self._local, "trades_cache", None)
+        if c and time.time() - c[0] < 30:
+            return c[1]
+        st, now = self._store(), now_ms()
+        fills = st.fills_between(now - 21 * DAY_MS)
+        trades = build_trades(fills)
+        link_violations(trades, st.violations_between(now - 21 * DAY_MS))
+        rows = trade_rows(self._cfg, trades, st.get_kv("exc_done") or {})[:10]
+        out = {"rows": rows, **grade_summary(rows)}
+        self._local.trades_cache = (time.time(), out)
+        return out
+
+    def weekly_report(self) -> dict[str, Any]:
+        return {**weekly(self._cfg, self._store(), now_ms()), "theme": self.get_theme()}
+
+    def weekly_due(self) -> bool:
+        """일요일 18시(PC 현지 시각) 이후, 이번 주에 아직 안 띄웠으면 True 로 바꾸고 기록."""
+        lt = time.localtime()
+        if lt.tm_wday != 6 or lt.tm_hour < 18:
+            return False
+        wk = iso_week(now_ms())
+        st = self._store()
+        if st.get_kv("weekly_shown") == wk:
+            return False
+        st.set_kv("weekly_shown", wk)
+        return True
 
     def history(self) -> dict[str, Any]:
         return summary(self._cfg, self._store(), now_ms())
@@ -357,6 +454,38 @@ class Api:
         pid = self._store().add_plan(p)
         return {"ok": True, "id": pid}
 
+    def quick_stop(self, exchange: str, coin: str, side: str, stop: Any, vid: int = 0) -> dict[str, Any]:
+        """머릿속 손절가 빠른 입력. 손절 주문을 걸지 않아도 이 가격을 지나면 경고하고,
+        이 포지션은 '손절 주문 없음' 경고에서 빠진다. 경고 10분 안에 입력하면 그 경고 감점을 돌려준다."""
+        try:
+            px = float(str(stop).replace(",", "").strip())
+        except ValueError:
+            return {"ok": False, "error": "손절가는 숫자로 입력"}
+        if px <= 0 or side not in ("long", "short"):
+            return {"ok": False, "error": "손절가는 0보다 커야 함"}
+        view = self._monitor.snapshot_view() if self._monitor else {}
+        pos = next((p for p in view.get("positions", []) if p["exchange"] == exchange
+                    and p["coin"] == coin and p["side"] == side), None)
+        if pos is not None:
+            if side == "long" and px >= pos["mark"]:
+                return {"ok": False, "error": f"롱 손절가는 현재가({pos['mark']:g})보다 낮아야 함"}
+            if side == "short" and px <= pos["mark"]:
+                return {"ok": False, "error": f"숏 손절가는 현재가({pos['mark']:g})보다 높아야 함"}
+        st = self._store()
+        plan = st.active_plan_for(exchange, coin, side)
+        if plan is not None:
+            st.set_plan_stop(plan.id, px)
+        else:
+            st.add_plan(Plan(exchange=exchange, coin=coin, side=side,
+                             entries=[pos["entry"]] if pos else [], stop_px=px, targets=[],
+                             note="머릿속 손절가 (빠른 입력)"))
+        refunded = 0
+        v = st.violation(int(vid)) if vid else None
+        if v is not None and v.rule == "no_stop" and v.penalty and now_ms() - v.ts <= 10 * 60_000:
+            refunded = v.penalty
+            st.set_penalty(v.id, 0)
+        return {"ok": True, "stop": px, "refunded": refunded}
+
     def close_plan(self, plan_id: int, status: str = "cancelled") -> bool:
         return self._store().close_plan(int(plan_id), status="done" if status == "done" else "cancelled")
 
@@ -368,6 +497,16 @@ class Api:
             return None
         d = _vdict(v)
         meta = dict(KINDS[d["kind"]])
+        win = float((self._cfg.get("alerts") or {}).get("bundle_min", 10)) * 60_000
+        if v.coin:
+            near = [x for x in st.violations_between(int(v.ts - win), v.ts + 1)
+                    if x.exchange == v.exchange and x.coin == v.coin and x.source == "live"]
+        else:
+            near = [v]
+        d["bundle"] = [_vdict(x) for x in near][-8:]
+        view = self._monitor.snapshot_view() if self._monitor else {}
+        d["position"] = next((p for p in view.get("positions", [])
+                              if p["exchange"] == v.exchange and p["coin"] == v.coin), None)
         d.update(meta=meta, image=self._image(meta.get("image", "")),
                  score=score_for_day(self._cfg, st, now_ms()), score_start=int(self._cfg["score"]["start"]),
                  theme=self.get_theme())
@@ -452,8 +591,10 @@ class Api:
 
     def journal_get(self) -> dict[str, Any]:
         j = self._j()
+        st = self._store()
         return {"url": j.url, "sheet_url": j.sheet_url, "enabled": j.enabled, "prompt": j.prompt, "ready": j.ready,
-                "script": jn.script_for(j.token, j.sheet_url)}
+                "script": jn.script_for(j.token, j.sheet_url), "last_ok": st.get_kv("journal_last_ok"),
+                "last_err": st.get_kv("journal_last_err"), "pending": st.get_kv("journal_failed") or []}
 
     def journal_set_sheet(self, sheet_url: str) -> dict[str, Any]:
         j = self._j()

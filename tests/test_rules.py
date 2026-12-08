@@ -354,3 +354,46 @@ def test_store_migrates_old_db(tmp_path):
     st.add_fills([fill(liq=True, ts=5)])
     assert [f.is_liquidation for f in st.fills_between(0)] == [False, True]
     st.close()
+
+
+# ------------------------------------------------------------- 감점은 포지션당 규칙별 한 번
+def test_penalty_once_per_position_episode(env):
+    cfg, store, clock, eng = env
+    vs = run(eng, store, [snap([pos()], [stop(trig=95_000)])])          # 5% 위험 → 감점
+    assert [v.penalty for v in vs if v.rule == "risk_per_trade"] == [10]
+    clock.t += MIN
+    vs = run(eng, store, [snap([pos(size=0.2)], [stop(trig=94_000)])])  # 더 커짐 → 기록은 되지만 0점
+    r = [v for v in vs if v.rule == "risk_per_trade"]
+    assert len(r) == 1 and r[0].penalty == 0
+    clock.t += MIN
+    run(eng, store, [snap([])])                                         # 청산
+    clock.t += MIN
+    vs = run(eng, store, [snap([pos()], [stop(trig=95_000)])])          # 새 포지션 → 다시 감점
+    assert [v.penalty for v in vs if v.rule == "risk_per_trade"] == [10]
+    assert sum(v.penalty for v in store.violations_between(0) if v.rule == "risk_per_trade") == 20
+
+
+def test_averaging_down_penalty_once(env):
+    cfg, store, clock, eng = env
+    run(eng, store, [snap([pos(mark=99_000)], [stop(trig=99_000)])], [fill(ts=clock.t)])
+    pens = []
+    for i, px in enumerate((98_000, 97_000)):
+        clock.t += MIN
+        f = fill(px=px, start=0.1 * (i + 1), ts=clock.t)
+        vs = run(eng, store, [snap([pos(size=0.1 * (i + 2), mark=px)], [stop(trig=px - 500)])], [f])
+        pens += [v.penalty for v in vs if v.rule == "averaging_down"]
+    assert pens == [15, 0]
+
+
+def test_risk_without_stop_uses_liquidation_price(env):
+    cfg, store, clock, eng = env
+    vs = run(eng, store, [snap([pos(liq=90_000)])])
+    r = [v for v in vs if v.rule == "risk_per_trade"]
+    # 0.1 BTC × (100,000 − 90,000) = $1,000 = 자본 1만의 10%
+    assert len(r) == 1 and "청산가 90,000 까지 가면 손실 $1,000 (자본의 10.0%)" in r[0].message
+    clock.t += 4 * MIN                                               # 손절 유예 3분 지남
+    vs = run(eng, store, [snap([pos(liq=90_000)])])
+    assert [v.rule for v in vs] == ["no_stop"]
+    clock.t += MIN
+    vs = run(eng, store, [snap([pos(liq=89_000)])])                  # 청산가만 조금 바뀜 → 반복 경고 없음
+    assert [v for v in vs if v.rule == "risk_per_trade"] == []

@@ -112,3 +112,33 @@ class AccountSnapshot:
 
     def stop_orders_for(self, pos: Position) -> list[Order]:
         return [o for o in self.orders if o.protects(pos)]
+
+
+def coin_base(coin: str) -> str:
+    """거래소가 달라도 같은 코인으로 볼 이름 (Hyperliquid HIP-3 "xyz:SKHX" → "SKHX")."""
+    return coin.split(":")[-1].upper()
+
+
+def combined_positions(snaps: list[AccountSnapshot]) -> list[dict]:
+    """같은 코인·방향을 두 거래소 이상에서 들고 있을 때의 합산 (한 거래소만이면 빠짐).
+    실효 레버리지 = 합산 명목 / 그 거래소들 자본 합."""
+    groups: dict[tuple, dict] = {}
+    for s in snaps:
+        for p in s.positions:
+            g = groups.setdefault((coin_base(p.coin), p.side), {
+                "coin": coin_base(p.coin), "side": p.side, "exchanges": [], "coins": [],
+                "notional": 0.0, "upnl": 0.0, "equity": 0.0, "size": 0.0})
+            if s.exchange not in g["exchanges"]:
+                g["exchanges"].append(s.exchange)
+                g["equity"] += max(0.0, s.equity)
+            g["coins"].append(p.coin)
+            g["notional"] += p.notional
+            g["upnl"] += p.upnl
+            g["size"] += p.size
+    out = []
+    for g in groups.values():
+        if len(g["exchanges"]) < 2:
+            continue
+        g["leverage"] = g["notional"] / g["equity"] if g["equity"] > 0 else None
+        out.append(g)
+    return out

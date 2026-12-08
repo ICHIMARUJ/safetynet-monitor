@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import groupby
-from typing import Optional
+from typing import Any, Optional
 
 from monitor.mistakes import kind_of
 from monitor.models import Fill
@@ -107,6 +107,52 @@ def link_violations(trades: list[Trade], viols: list[Violation]) -> None:
         for t in targets:
             t.kinds.add(k)
             t.rules.add(v.rule)
+
+
+def _trade_at(trades_by_key: dict, v: Violation) -> Optional[Trade]:
+    cands = [t for t in trades_by_key.get((v.exchange, v.coin), [])
+             if t.start_ts - LINK_SLACK_MS <= v.ts and (t.end_ts is None or v.ts <= t.end_ts + LINK_SLACK_MS)]
+    return max(cands, key=lambda t: t.start_ts) if cands else None
+
+
+def dedupe_past_penalties(store: Any, once_rules: frozenset) -> int:
+    """(한 번만) 예전 버전에서 같은 포지션에 반복 감점된 경고를 0점으로 바꾼다. 바꾼 건수를 돌려줌."""
+    if store.get_kv("penalty_dedupe_v1"):
+        return 0
+    trades = build_trades(store.fills_between(0))
+    by_key: dict[tuple, list[Trade]] = defaultdict(list)
+    for t in trades:
+        by_key[(t.exchange, t.coin)].append(t)
+    seen: set = set()
+    changed = 0
+    for v in store.violations_between(0):
+        if v.rule not in once_rules or not v.coin or v.source != "live":
+            continue
+        t = _trade_at(by_key, v)
+        if t is None:
+            continue
+        k = (v.rule, t.exchange, t.coin, t.start_ts)
+        if k in seen and v.penalty:
+            store.set_penalty(v.id, 0)
+            changed += 1
+        seen.add(k)
+    store.set_kv("penalty_dedupe_v1", True)
+    return changed
+
+
+GRADE_STEPS = ((0, "A"), (15, "B"), (30, "C"), (50, "D"))
+GRADE_POINTS = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
+
+
+def grade_of(t: Trade, penalties: dict) -> str:
+    """매매 1건 등급: 그 거래에 걸린 규칙들의 감점 합 (규칙마다 한 번). 강제 청산은 F."""
+    if "liquidation" in t.rules:
+        return "F"
+    pen = sum(int(penalties.get(r, 10)) for r in t.rules)
+    for lim, g in GRADE_STEPS:
+        if pen <= lim:
+            return g
+    return "F"
 
 
 def _stats(ts: list[Trade]) -> dict:

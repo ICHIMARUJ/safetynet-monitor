@@ -27,13 +27,23 @@ class FakeMonitor:
                 "positions": [
                     {"exchange": "bybit", "coin": "BTC", "side": "long", "size": 0.05, "entry": 96500, "mark": 97200,
                      "upnl": 35, "notional": 4860, "leverage": 4.0, "lev_limit": 20, "lev_warn": False, "liq": 83400,
-                     "liq_dist": 14.2, "liq_warn": False, "stop": 95100, "plan_stop": None, "plan_id": 3},
+                     "liq_dist": 14.2, "liq_warn": False, "stop": 95100, "plan_stop": None, "plan_id": 3,
+                     "worst": {"loss": 70, "pct": 5.8, "basis": "stop", "px": 95100}},
                     {"exchange": "bybit", "coin": "ZEC", "side": "short", "size": 12.4, "entry": 694.86, "mark": 712.4,
                      "upnl": -87.7, "notional": 8700, "leverage": 7.2, "lev_limit": 5, "lev_warn": True, "liq": 764.3,
-                     "liq_dist": 7.3, "liq_warn": True, "stop": None, "plan_stop": None, "plan_id": None},
+                     "liq_dist": 7.3, "liq_warn": True, "stop": None, "plan_stop": None, "plan_id": None,
+                     "worst": {"loss": 864.4, "pct": 71.6, "basis": "liq", "px": 764.3}},
+                    {"exchange": "hyperliquid", "coin": "ZEC", "side": "short", "size": 3, "entry": 700.1, "mark": 712.4,
+                     "upnl": -36.9, "notional": 2137, "leverage": 1.8, "lev_limit": 5, "lev_warn": False, "liq": 900,
+                     "liq_dist": 26.3, "liq_warn": False, "stop": 730, "plan_stop": None, "plan_id": None,
+                     "worst": {"loss": 89.7, "pct": 7.5, "basis": "stop", "px": 730}},
                     {"exchange": "hyperliquid", "coin": "HYPE", "side": "long", "size": 15, "entry": 41.2, "mark": 41.85,
                      "upnl": 9.75, "notional": 627.75, "leverage": 0.5, "lev_limit": 5, "lev_warn": False, "liq": None,
-                     "liq_dist": None, "liq_warn": False, "stop": 39.5, "plan_stop": None, "plan_id": 4}]}
+                     "liq_dist": None, "liq_warn": False, "stop": 39.5, "plan_stop": None, "plan_id": 4,
+                     "worst": {"loss": 25.5, "pct": 2.1, "basis": "stop", "px": 39.5}}],
+                "combined": [{"coin": "ZEC", "side": "short", "exchanges": ["bybit", "hyperliquid"], "notional": 10837,
+                              "upnl": -124.6, "equity": 2408.1, "leverage": 4.5, "of_total": 4.5,
+                              "worst_loss": 954.1, "worst_pct": 39.6}]}
 
 
 def main() -> None:

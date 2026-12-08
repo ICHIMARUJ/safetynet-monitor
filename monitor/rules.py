@@ -21,6 +21,8 @@
 
 같은 상황에서 경고가 반복되지 않도록, 지속형 조건(레버리지·청산가 등)은
 조건이 풀렸다가 다시 생길 때만 새로 기록한다. 상태는 DB 에 저장해 재시작해도 유지된다.
+
+감점은 포지션 하나(진입~청산)에 같은 규칙당 한 번만 (ONCE_RULES). 반복 경고는 기록·표시는 되지만 0점.
 """
 from __future__ import annotations
 
@@ -41,6 +43,10 @@ HYSTERESIS = 0.95          # 레버리지가 한도의 95% 아래로 내려가�
 LIQ_CLEAR_MARGIN = 2.0     # 청산가 거리가 기준 + 2%p 이상 회복돼야 "해소"로 봄
 PRICE_EPS = 0.0005         # 가격 비교 시 0.05% 미만 차이는 같은 값으로 취급
 MIN_SPIKE_SAMPLES = 5      # 사이즈 급증 판단에 필요한 과거 진입 건수
+# 포지션 하나에 같은 규칙 감점은 한 번만 (같은 포지션에서 반복되는 경고로 점수가 바닥나지 않게)
+ONCE_RULES = frozenset({"leverage", "no_stop", "stop_moved", "stop_removed", "stop_breach",
+                        "averaging_down", "liq_distance", "risk_per_trade"})
+PENALIZED_KEEP_MS = 14 * DAY_MS      # 감점 기록 보관 기간 (오래된 회차 정리)
 
 
 def day_start_ms(ts_ms: int) -> int:
@@ -80,6 +86,7 @@ class RuleEngine:
         self.state.setdefault("day", None)
         self.state.setdefault("day_start_equity", None)
         self.state.setdefault("fomo_checked", [])   # FOMO 를 이미 확인한 주문 (가격 조회 반복 방지)
+        self.state.setdefault("penalized", {})      # "규칙|포지션 회차" → 감점한 시각
 
     # ================================================================ 진입점
     def process(self, snapshots: list[AccountSnapshot], new_fills: list[Fill]) -> list[Violation]:
@@ -120,19 +127,37 @@ class RuleEngine:
         return out
 
     # ============================================================ 공통 도우미
+    def _episode(self, pk: str) -> Optional[str]:
+        """포지션 회차 = 포지션 키 + 처음 본 시각 (같은 코인을 청산 후 다시 열면 새 회차)."""
+        st = self.state["positions"].get(pk)
+        return f"{pk}:{st['first_seen']}" if st else None
+
     def _emit(self, rule: str, msg: str, ts: int, dedupe: Optional[str],
-              exchange: Optional[str] = None, coin: Optional[str] = None) -> list[Violation]:
-        v = Violation(rule=rule, message=msg, penalty=int(self.penalties.get(rule, 10)),
+              exchange: Optional[str] = None, coin: Optional[str] = None,
+              episode: Optional[str] = None) -> list[Violation]:
+        pen = int(self.penalties.get(rule, 10))
+        once = f"{rule}|{episode}" if episode and rule in ONCE_RULES else None
+        paid = self.state["penalized"]
+        if once and once in paid:
+            pen = 0
+        v = Violation(rule=rule, message=msg, penalty=pen,
                       ts=ts, exchange=exchange, coin=coin, dedupe_key=dedupe, source=self.source)
-        return [v] if self.store.add_violation(v) else []
+        if not self.store.add_violation(v):
+            return []
+        if once and pen:
+            paid[once] = ts
+            for k in [k for k, t in paid.items() if ts - t > PENALIZED_KEEP_MS]:
+                del paid[k]
+        return [v]
 
     def _sustained(self, key: str, is_on: bool, is_clear: bool, now: int,
-                   rule: str, msg: str, exchange: str, coin: Optional[str]) -> list[Violation]:
+                   rule: str, msg: str, exchange: str, coin: Optional[str],
+                   episode: Optional[str] = None) -> list[Violation]:
         """지속형 조건: 켜질 때 한 번 기록, 해소 조건을 만족하면 다시 대기."""
         active = self.state["active"]
         if is_on and key not in active:
             active[key] = now
-            return self._emit(rule, msg, now, f"{key}:{now}", exchange, coin)
+            return self._emit(rule, msg, now, f"{key}:{now}", exchange, coin, episode)
         if key in active and is_clear:
             del active[key]
         return []
@@ -181,6 +206,7 @@ class RuleEngine:
         tag = f"[{pos.exchange}] {pos.coin} {pos.side.upper()}"
         st = self.state["positions"].get(pk)
         first_seen = st["first_seen"] if st else now
+        ep = f"{pk}:{first_seen}"
         plan = self.store.active_plan_for(pos.exchange, pos.coin, pos.side)
         stop = self._stop_for(snap, pos)
 
@@ -190,7 +216,7 @@ class RuleEngine:
             limit = max_leverage_for(self.cfg, pos.coin)
             out += self._sustained(
                 f"lev:{pk}", lev > limit, lev <= limit * HYSTERESIS, now, "leverage",
-                f"{tag} 실효 레버리지 {lev:.1f}배 — 한도 {limit:g}배 초과", pos.exchange, pos.coin)
+                f"{tag} 실효 레버리지 {lev:.1f}배 — 한도 {limit:g}배 초과", pos.exchange, pos.coin, ep)
 
         # 2. SL 미설정 (계획 손절가가 있으면 그 가격을 감시하므로 면제)
         grace_ms = float(self.rules["stop_loss_grace_min"]) * 60_000
@@ -198,7 +224,7 @@ class RuleEngine:
         if stop is None and not has_plan_stop and now - first_seen >= grace_ms:
             out += self._emit("no_stop",
                               f"{tag} 진입 후 {self.rules['stop_loss_grace_min']:g}분 넘게 손절 주문 없음",
-                              now, f"nostop:{pk}:{first_seen}", pos.exchange, pos.coin)
+                              now, f"nostop:{pk}:{first_seen}", pos.exchange, pos.coin, ep)
 
         # 3a. SL 이동·취소
         if st is not None:
@@ -211,7 +237,7 @@ class RuleEngine:
                     if widened:
                         out += self._emit("stop_moved",
                                           f"{tag} 손절가를 {_fmt(last)} → {_fmt(stop)} 로 손실 확대 방향으로 이동",
-                                          now, f"stopmove:{pk}:{now}", pos.exchange, pos.coin)
+                                          now, f"stopmove:{pk}:{now}", pos.exchange, pos.coin, ep)
             elif last is not None:
                 since = st.get("stop_missing_since") or now
                 st["stop_missing_since"] = since
@@ -219,7 +245,7 @@ class RuleEngine:
                 if now - since >= breach_ms:
                     out += self._emit("stop_removed",
                                       f"{tag} 손절 주문({_fmt(last)})이 취소된 뒤 재설정되지 않음",
-                                      now, f"stopremoved:{pk}:{since}", pos.exchange, pos.coin)
+                                      now, f"stopremoved:{pk}:{since}", pos.exchange, pos.coin, ep)
 
         # 3b. 계획 손절가 이탈 후 보유
         if has_plan_stop and st is not None:
@@ -231,7 +257,7 @@ class RuleEngine:
                     out += self._emit("stop_breach",
                                       f"{tag} 계획 손절가 {_fmt(plan.stop_px)} 이탈 후에도 보유 중 "
                                       f"(현재 {_fmt(pos.mark_px)})",
-                                      now, f"breach:{pk}:{since}", pos.exchange, pos.coin)
+                                      now, f"breach:{pk}:{since}", pos.exchange, pos.coin, ep)
             else:
                 st["breach_since"] = None
 
@@ -242,20 +268,20 @@ class RuleEngine:
             out += self._sustained(
                 f"liq:{pk}", dist < mn, dist >= mn + LIQ_CLEAR_MARGIN, now, "liq_distance",
                 f"{tag} 청산가 {_fmt(pos.liq_px)} 까지 {dist:.1f}% — 기준 {mn:g}% 미만",
-                pos.exchange, pos.coin)
+                pos.exchange, pos.coin, ep)
 
-        # 6. 1회 리스크 (SL 주문 우선, 없으면 계획 손절가)
-        risk_stop = stop if stop is not None else (plan.stop_px if has_plan_stop else None)
-        if risk_stop is not None and snap.equity > 0:
-            per_unit = (pos.entry_px - risk_stop) if pos.side == "long" else (risk_stop - pos.entry_px)
-            loss = max(0.0, per_unit) * pos.size
-            pct = loss / snap.equity * 100
+        # 6. 1회 리스크 = 최악의 경우 잃는 돈 (SL 주문 → 계획 손절가 → 둘 다 없으면 청산가까지)
+        w = worst_case(pos, stop, plan.stop_px if has_plan_stop else None, snap.equity)
+        if w is not None:
+            loss, pct, basis, px = w
             lim = float(self.rules["max_risk_per_trade_pct"])
             if pct > lim:
+                head = "손절 시 예상 손실" if basis != "liq" else f"손절 없음 — 청산가 {_fmt(px)} 까지 가면 손실"
                 out += self._emit("risk_per_trade",
-                                  f"{tag} 손절 시 예상 손실 ${loss:,.0f} (자본의 {pct:.1f}%) — 한도 {lim:g}% 초과",
-                                  now, f"risk:{pk}:{pos.size:.10g}:{risk_stop:.10g}",
-                                  pos.exchange, pos.coin)
+                                  f"{tag} {head} ${loss:,.0f} (자본의 {pct:.1f}%) — 한도 {lim:g}% 초과",
+                                  now, f"risk:{pk}:{first_seen}:{pos.size:.10g}:"
+                                       + ("liq" if basis == "liq" else f"{px:.10g}"),
+                                  pos.exchange, pos.coin, ep)
         return out
 
     def _update_positions(self, snapshots: list[AccountSnapshot], now: int) -> None:
@@ -350,7 +376,8 @@ class RuleEngine:
                                 "averaging_down",
                                 f"{tag} {f.position_side.upper()} 손실 중 추가 진입 "
                                 f"(평단 {_fmt(entry)}, 추가 {_fmt(f.px)}) — 계획에 없는 물타기",
-                                f.ts, f"avg:{f.exchange}:{f.oid}", f.exchange, f.coin)
+                                f.ts, f"avg:{f.exchange}:{f.oid}", f.exchange, f.coin,
+                                self._episode(pk))
         return out
 
     def _daily_loss_rule(self, now: int) -> list[Violation]:
@@ -542,6 +569,22 @@ class RuleEngine:
                                   f"{fc['window_min']:g}분간 {move:.1f}% {word} 직후, 매매 계획 없음",
                                   f.ts, f"fomo:{exch}:{oid}", exch, f.coin)
         return out
+
+
+# ================================================================ 최악의 경우
+def worst_case(pos: Position, stop: Optional[float], plan_stop: Optional[float],
+               equity: float) -> Optional[tuple[float, float, str, float]]:
+    """지금 포지션으로 최악의 경우 잃는 돈. (손실 $, 자본 대비 %, 기준, 기준 가격)
+    기준: "stop" 손절 주문 · "plan" 계획 손절가 · "liq" 손절이 없어 청산가까지 간 경우.
+    손실은 평단 기준 (이미 난 이익·손실은 따지지 않음). 자본이 없거나 기준 가격이 없으면 None."""
+    if equity <= 0:
+        return None
+    for basis, px in (("stop", stop), ("plan", plan_stop), ("liq", pos.liq_px)):
+        if px:
+            per_unit = (pos.entry_px - px) if pos.side == "long" else (px - pos.entry_px)
+            loss = max(0.0, per_unit) * pos.size
+            return loss, loss / equity * 100, basis, float(px)
+    return None
 
 
 # ================================================================ 점수

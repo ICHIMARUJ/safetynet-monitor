@@ -1,8 +1,8 @@
 {
-  "version": "1.0.3",
-  "url": "https://raw.githubusercontent.com/ICHIMARUJ/safetynet-monitor/main/releases/SafetyNet-1.0.3.zip",
-  "sha256": "d0aff37314205c1363d321de6b70cd23cbec7ad2866b679ee754494ba1a38482",
-  "size": 926380,
+  "version": "1.1.0",
+  "url": "https://raw.githubusercontent.com/ICHIMARUJ/safetynet-monitor/main/releases/SafetyNet-1.1.0.zip",
+  "sha256": "693eea92620deb322facb5d672d6722b3a589a4ef29b28e1c07568878376307e",
+  "size": 950830,
   "notes": "",
   "date": "2026-12-08"
 }

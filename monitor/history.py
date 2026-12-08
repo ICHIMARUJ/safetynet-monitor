@@ -14,7 +14,8 @@ from typing import Any
 
 from monitor.mistakes import KINDS, RULE_LABEL, kind_of
 from monitor.store import Store
-from monitor.trades import build_trades, cost_summary, link_violations
+from monitor.excursion import is_lucky, trade_key
+from monitor.trades import GRADE_POINTS, Trade, build_trades, cost_summary, grade_of, link_violations
 
 DAY_MS = 86_400_000
 
@@ -37,6 +38,34 @@ def _months_back(now: int, n: int) -> list[str]:
         if m == 0:
             y, m = y - 1, 12
     return list(reversed(out))
+
+
+def trade_rows(cfg: dict[str, Any], trades: list[Trade], done: dict[str, Any]) -> list[dict[str, Any]]:
+    """끝난 매매 목록 (최근 것부터): 등급 · 최대 역행 · 운 좋은 승리."""
+    pen, lucky_pct = cfg["score"]["penalty"], float(cfg["rules"]["lucky"]["mae_pct"])
+    out = []
+    for t in sorted((t for t in trades if t.closed), key=lambda t: t.end_ts, reverse=True):
+        mae = done.get(trade_key(t.exchange, t.coin, t.start_ts))
+        out.append({"exchange": t.exchange, "coin": t.coin, "side": t.side, "start": t.start_ts, "end": t.end_ts,
+                    "pnl": round(t.pnl, 2), "grade": grade_of(t, pen), "kinds": sorted(t.kinds),
+                    "rules": [RULE_LABEL.get(r, r) for r in sorted(t.rules)],
+                    "mae": mae and {k: mae.get(k) for k in ("mae_usd", "mae_eq_pct", "mae_px_pct", "est")},
+                    "lucky": is_lucky(t.pnl, mae, lucky_pct)})
+    return out
+
+
+def grade_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """등급 분포 · 평균(A=4 … F=0) · 운 좋은 승리 합계."""
+    dist = {g: 0 for g in GRADE_POINTS}
+    for r in rows:
+        dist[r["grade"]] += 1
+    gpa = round(sum(GRADE_POINTS[r["grade"]] for r in rows) / len(rows), 2) if rows else None
+    letter = None
+    if gpa is not None:
+        letter = next(g for g, p in GRADE_POINTS.items() if gpa >= p - 0.5) if gpa >= 0.5 else "F"
+    lucky = [r for r in rows if r["lucky"]]
+    return {"n": len(rows), "dist": dist, "gpa": gpa, "letter": letter,
+            "lucky_n": len(lucky), "lucky_pnl": round(sum(r["pnl"] for r in lucky), 2)}
 
 
 def summary(cfg: dict[str, Any], store: Store, now: int) -> dict[str, Any]:
@@ -106,7 +135,10 @@ def summary(cfg: dict[str, Any], store: Store, now: int) -> dict[str, Any]:
             "exchange": v.exchange, "coin": v.coin, "retro": v.source == "retro"}
            for v in reversed(viols[-300:])]
 
-    return {"now": now, "periods": periods, "monthly": [monthly[m] for m in months],
+    rows = trade_rows(cfg, [t for t in trades if t.closed and t.end_ts >= now - 90 * DAY_MS],
+                      store.get_kv("exc_done") or {})
+    recent30 = [r for r in rows if r["end"] >= now - 30 * DAY_MS]
+    return {"now": now, "periods": periods, "trades": rows[:80], "grades": grade_summary(recent30), "monthly": [monthly[m] for m in months],
             "daily": daily, "log": log, "since": store.first_fill_ts(),
             "kinds": {k: {"label": d["label"], "accent": "#D9D4E6" if k == "liquidation" else d["accent"]}
                       for k, d in KINDS.items()},

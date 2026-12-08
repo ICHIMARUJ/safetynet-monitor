@@ -132,3 +132,31 @@ def test_monitor_breakeven_and_trade_close_prompt(tmp_path, monkeypatch):
     api = Api(cfg, mon)
     r = api.journal_submit(closed[0]["key"], "초조", "메모")
     assert not r["ok"] and "연결되지 않음" in r["error"]
+
+
+class FakeMonitor:
+    def __init__(self, positions):
+        self.positions = positions
+
+    def snapshot_view(self):
+        return {"positions": self.positions}
+
+
+def test_quick_stop_creates_plan_refunds_recent_no_stop(api):
+    import time
+    api._monitor = FakeMonitor([{"exchange": "bybit", "coin": "ZEC", "side": "long", "entry": 800.0, "mark": 790.0}])
+    st = api._store()
+    now = int(time.time() * 1000)
+    v = Violation(rule="no_stop", message="m", penalty=5, ts=now - 60_000, exchange="bybit", coin="ZEC",
+                  dedupe_key="ns1")
+    st.add_violation(v)
+    vid = st.violations_between(0)[-1].id
+    assert api.alert(vid)["position"]["entry"] == 800.0
+    assert not api.quick_stop("bybit", "ZEC", "long", "795", vid)["ok"]       # 현재가보다 높음
+    r = api.quick_stop("bybit", "ZEC", "long", "760", vid)
+    assert r == {"ok": True, "stop": 760.0, "refunded": 5} and st.violation(vid).penalty == 0
+    plan = st.active_plan_for("bybit", "ZEC", "long")
+    assert plan.stop_px == 760 and plan.entries == [800.0]
+    r = api.quick_stop("bybit", "ZEC", "long", "770", vid)                     # 다시 입력 → 같은 계획 수정
+    assert r["refunded"] == 0 and st.active_plan_for("bybit", "ZEC", "long").stop_px == 770
+    assert len(st.plans("active")) == 1

@@ -27,6 +27,8 @@ UI = str(ROOT / "ui" / "index.html")
 ICON = ROOT / "ui" / "img" / "reaper.png"
 LOCK_PORT = 51247          # 같은 PC 에서 두 번 실행되는 것 막기
 UPDATE_FIRST_SEC = 60      # 시작 후 첫 업데이트 확인
+WATCH_SEC = 60             # 화면(브라우저 엔진) 응답 확인 주기
+WATCH_TIMEOUT = 15         # 이 시간 안에 답이 없으면 한 번 실패
 UPDATE_EVERY_SEC = 6 * 3600
 
 
@@ -50,12 +52,20 @@ class App:
         self.info: Optional[Any] = None   # 본전 알림·일지 입력창 (경고 팝업과 따로)
         self.quitting = False
         self.popup: Optional[Any] = None
+        self.popup_group: Optional[tuple] = None    # 지금 팝업이 보여주는 포지션 (거래소, 코인)
+        self.popup_at = 0.0                         # 그 묶음에 마지막으로 경고가 들어온 시각
+        self.popup_pen = 0                          # 그 묶음에서 팝업으로 띄운 가장 큰 감점
         self.tray: Optional[Any] = None
-        self.main = webview.create_window(
+        self.main_shown = not hidden   # pywebview 의 window.hidden 은 숨기기·보이기를 따라가지 않아 직접 기록
+        self.main = self._make_main(hidden)
+
+    def _make_main(self, hidden: bool) -> Any:
+        win = self.webview.create_window(
             "Safety Net", UI, js_api=self.api, width=1320, height=860, min_size=(1040, 680),
             background_color="#0A0406", hidden=hidden)
-        self.main.events.loaded += lambda: self.main.evaluate_js("window.SN && SN.startMain()")
-        self.main.events.closing += self.on_main_closing
+        win.events.loaded += lambda: win.evaluate_js("window.SN && SN.startMain()")
+        win.events.closing += self.on_main_closing
+        return win
 
     # ------------------------------------------------------------ 기록
     def log(self, text: str) -> None:
@@ -70,12 +80,14 @@ class App:
         if self.quitting:
             return True
         self.main.hide()          # 닫기 = 트레이로 숨기기
+        self.main_shown = False
         self.notify("Safety Net 은 트레이에서 계속 감시 중", "완전히 끄려면 트레이 아이콘 → 종료")
         return False
 
     def show_main(self) -> None:
         self.main.show()
         self.main.restore()
+        self.main_shown = True
 
     def quit(self) -> None:
         self.quitting = True
@@ -90,17 +102,41 @@ class App:
 
     # ------------------------------------------------------------ 경고
     def on_violations(self, vs: list[Violation]) -> None:
-        """감시 스레드에서 호출. 가장 심각한 1건은 팝업, 나머지는 알림으로."""
+        """감시 스레드에서 호출. 가장 심각한 1건은 팝업, 나머지는 알림으로.
+        같은 포지션의 경고가 bundle_min 분 안에 이어지면 새 창을 띄우지 않고 기존 팝업 내용만 갱신한다.
+        그 사이 팝업을 닫았다면 더 심각한 경고(강제 청산·더 큰 감점)일 때만 다시 띄운다."""
         for v in vs:
             self.log(f"경고 -{v.penalty} {v.message}")
         top = sorted(vs, key=lambda v: (v.rule != "liquidation", -v.penalty))[0]
         more = f" 외 {len(vs) - 1}건" if len(vs) > 1 else ""
         self.notify(f"⚠ {KINDS[_kind(top.rule)]['label']} −{top.penalty}{more}", top.message)
-        self.open_popup(f"SN.openPopup({int(top.id)})")
+        self.route_popup(top, time.time())
         try:
             self.main.evaluate_js("window.SN && SN.refresh()")
         except Exception:  # noqa: BLE001
             pass
+
+    def route_popup(self, top: Violation, now: float) -> str:
+        """새 팝업 / 기존 팝업 갱신 / 알림만 중 하나를 고른다. 고른 동작 이름을 돌려줌 (테스트용)."""
+        bundle = float((self.cfg.get("alerts") or {}).get("bundle_min", 10)) * 60
+        group = (top.exchange, top.coin) if top.coin else None
+        same = group is not None and group == self.popup_group and now - self.popup_at < bundle
+        severe = top.rule == "liquidation" or top.penalty > self.popup_pen
+        js = f"SN.openPopup({int(top.id)})"
+        if same:
+            self.popup_at = now
+            if self.popup is not None:
+                try:
+                    self.popup.evaluate_js(f"window.SN && {js}")
+                    self.popup_pen = max(self.popup_pen, top.penalty)
+                    return "update"
+                except Exception:  # noqa: BLE001 - 창이 이미 닫혔으면 아래로
+                    self.popup = None
+            if not severe:
+                return "notify"
+        self.open_popup(js)
+        self.popup_group, self.popup_at, self.popup_pen = group, now, top.penalty
+        return "open"
 
     def demo_alert(self, kind: str) -> None:
         self.open_popup(f"SN.openDemo({json.dumps(kind)})")
@@ -114,7 +150,12 @@ class App:
         win = self.webview.create_window("Safety Net 경고", UI, js_api=self.api, width=900, height=600,
                                          resizable=False, on_top=True, background_color="#07060B")
         win.events.loaded += lambda: win.evaluate_js(f"window.SN && {js}")
+        win.events.closed += lambda: self._popup_closed(win)
         self.popup = win
+
+    def _popup_closed(self, win: Any) -> None:
+        if self.popup is win:
+            self.popup = None
 
     def restart_monitor(self) -> None:
         """키 저장 후: 설정을 다시 읽고 감시를 새로 시작."""
@@ -130,21 +171,26 @@ class App:
     # ------------------------------------------------------------ 본전 알림 · 일지 입력창
     def on_breakeven(self, e: dict) -> None:
         side = "롱" if e["side"] == "long" else "숏"
+        nth = f" · 오늘 {e['count_today']}번째" if e.get("count_today", 1) > 1 else ""
         if e.get("origin") == "profit":
             self.notify(f"익절 구간 → 본전 · {e['coin'].split(':')[-1]} {side}",
-                        f"평단 {e['entry']:g} 까지 밀려옴 (최대 +{e['worst_pct']}% 이익이었음)")
+                        f"평단 {e['entry']:g} 까지 밀려옴 (최대 +{e['worst_pct']}% 이익이었음){nth}")
         else:
             self.notify(f"본전 도착 · {e['coin'].split(':')[-1]} {side}",
-                        f"평단 {e['entry']:g} 복귀 (최대 -{e['worst_pct']}% 까지 밀렸었음)")
+                        f"평단 {e['entry']:g} 복귀 (최대 -{e['worst_pct']}% 까지 밀렸었음){nth}")
         self.open_info(f"SN.openBreakeven({json.dumps(e, ensure_ascii=False)})", 560, 520)
 
     def on_trade_closed(self, t: dict) -> None:
         self.open_info(f"SN.openJournal({json.dumps(t, ensure_ascii=False)})", 560, 640)
 
     def demo_info(self, which: str) -> None:
+        if which == "weekly":
+            self.open_info("SN.openWeekly()", 640, 760)
+            return
         if which == "breakeven":
             self.on_breakeven({"exchange": "bybit", "coin": "ZEC", "side": "long", "entry": 697.99,
-                               "mark": 697.9, "worst_pct": 3.2, "worst_upnl": -812.4, "size": 36.4, "origin": "loss"})
+                               "mark": 697.9, "worst_pct": 3.2, "worst_upnl": -812.4, "size": 36.4, "origin": "loss",
+                               "exchanges": ["bybit", "hyperliquid"], "count_today": 3})
         elif which == "breakeven_profit":
             self.on_breakeven({"exchange": "bybit", "coin": "ZEC", "side": "short", "entry": 702.5,
                                "mark": 702.6, "worst_pct": 2.4, "worst_upnl": 610.8, "size": 36.4, "origin": "profit"})
@@ -153,6 +199,8 @@ class App:
                                   "pnl": -1236.14, "start": int(time.time() * 1000) - 3_600_000,
                                   "end": int(time.time() * 1000),
                                   "kinds": [{"kind": "no_stop", "label": "손절 미설정", "accent": "#FF55FF"}],
+                                  "grade": "C", "lucky": False,
+                                  "mae": {"mae_usd": 2410.0, "mae_eq_pct": 3.1, "est": False},
                                   "emotions": ["평온", "확신", "초조", "불안", "욕심", "복수심", "지루함", "과신", "피로"],
                                   "journal": self.monitor.journal.ready, "demo": True})
 
@@ -245,15 +293,74 @@ class App:
         self.quit()
 
     def main_visible(self) -> bool:
-        try:
-            return not getattr(self.main, "hidden", False)
-        except Exception:  # noqa: BLE001
-            return True
+        return bool(getattr(self, "main_shown", True))
+
+    # ------------------------------------------------------------ 화면 감시
+    @staticmethod
+    def _call(fn: Any, timeout: float) -> tuple[bool, Any]:
+        """창 호출이 멈춰도 앱이 같이 멈추지 않게 별도 스레드에서 부르고 timeout 초만 기다린다."""
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["v"] = fn()
+            except Exception as e:  # noqa: BLE001
+                box["e"] = e
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(timeout)
+        return ("v" in box), box.get("v")
+
+    def renderer_ok(self) -> bool:
+        done, v = self._call(lambda: self.main.evaluate_js("window.SN ? 2 : 0"), WATCH_TIMEOUT)
+        return done and v == 2
+
+    def watch_renderer(self) -> None:
+        """화면이 검게 멈추는 경우(브라우저 엔진 정지·페이지 로드 실패) 대비.
+        2번 연속 응답이 없으면 화면을 다시 불러오고, 그래도 안 되면 창을 새로 만든다. 감시는 계속 돈다."""
+        misses, reloads = 0, 0
+        while not self.quitting:
+            time.sleep(WATCH_SEC)
+            if self.quitting:
+                return
+            if not self.main_visible() or self.renderer_ok():   # 트레이에 숨긴 동안은 확인하지 않음
+                misses, reloads = 0, 0
+                continue
+            misses += 1
+            if misses < 2:
+                continue
+            misses = 0
+            try:
+                if reloads == 0:
+                    self.log("화면 응답 없음 → 화면 다시 불러오기")
+                    _, url = self._call(self.main.get_current_url, 5)
+                    self._call(lambda: self.main.load_url(url or UI), 10)
+                else:
+                    self.log("화면 다시 불러오기로 해결 안 됨 → 창 새로 만들기")
+                    old, hidden = self.main, not self.main_visible()
+                    self.main = self._make_main(hidden)
+                    self._call(old.hide, 10)     # 닫으면 첫 창이라 앱 전체가 끝날 수 있어 숨기기만 함
+                reloads = (reloads + 1) % 2
+            except Exception:  # noqa: BLE001
+                self.log(traceback.format_exc())
 
     def on_start(self) -> None:
         self.start_tray()
         self.monitor.start()
         threading.Thread(target=self.update_loop, daemon=True, name="safetynet-update").start()
+        threading.Thread(target=self.watch_renderer, daemon=True, name="safetynet-watch").start()
+        threading.Thread(target=self.weekly_loop, daemon=True, name="safetynet-weekly").start()
+
+    def weekly_loop(self) -> None:
+        """일요일 저녁 주간 리포트 (10분마다 확인, 주에 한 번)."""
+        while not self.quitting:
+            time.sleep(600)
+            try:
+                if not self.quitting and self.api.weekly_due():
+                    self.log("주간 리포트 표시")
+                    self.open_info("SN.openWeekly()", 640, 760)
+            except Exception:  # noqa: BLE001
+                self.log(traceback.format_exc())
 
     def run(self) -> None:
         self.webview.start(self.on_start, http_server=True, debug="--debug" in sys.argv)

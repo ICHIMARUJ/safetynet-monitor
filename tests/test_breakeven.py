@@ -13,8 +13,9 @@ def P(side, entry, mark, exch="bybit", coin="ZEC", size=10):
                     leverage_setting=10, margin_used=0)
 
 
-def W():
-    return BreakevenWatch(deep_merge(DEFAULTS, {}))
+def W(**be):
+    """기본은 쿨다운 없음 (규칙 자체를 확인). 쿨다운·묶음은 따로 테스트."""
+    return BreakevenWatch(deep_merge(DEFAULTS, {"rules": {"breakeven": {"cooldown_min": 0, **be}}}))
 
 
 def test_long_loss_then_back_to_entry():
@@ -80,11 +81,11 @@ def test_no_double_alert_when_both_armed_at_entry():
 
 
 def test_profit_alert_can_be_turned_off_and_old_state_upgrades():
-    w = BreakevenWatch(deep_merge(DEFAULTS, {"rules": {"breakeven": {"from_profit": False}}}))
+    w = W(from_profit=False)
     w.update([P("long", 100, 105)])
     assert w.update([P("long", 100, 100)]) == []
     old = {"bybit:ZEC:long": {"armed": True, "worst": 2.0, "worst_upnl": -20}}   # 1.0.2 저장 상태
-    w = BreakevenWatch(deep_merge(DEFAULTS, {}), old)
+    w = BreakevenWatch(deep_merge(DEFAULTS, {"rules": {"breakeven": {"cooldown_min": 0}}}), old)
     ev = w.update([P("long", 100, 100)])
     assert len(ev) == 1 and ev[0].origin == "loss" and w.state["bybit:ZEC:long"]["p_armed"] is False
 
@@ -95,10 +96,36 @@ def test_state_kept_when_exchange_poll_fails_and_cleared_when_closed():
     w.update([], {"hyperliquid"})                            # bybit 조회 실패 → 상태 유지
     assert w.state["bybit:ZEC:long"]["armed"]
     w.update([], {"bybit"})                                  # bybit 조회 성공, 포지션 없음 → 삭제
-    assert w.state == {}
+    assert {k for k in w.state if not k.startswith("_")} == set()
 
 
 def test_disabled():
     w = BreakevenWatch(deep_merge(DEFAULTS, {"rules": {"breakeven": {"enabled": False}}}))
     w.update([P("long", 100, 90)])
     assert w.update([P("long", 100, 100)]) == []
+
+
+H = 3_600_000
+
+
+def test_cooldown_merges_exchanges_and_counts_returns():
+    w = W(cooldown_min=180)
+    t = 1_000 * H
+    w.update([P("long", 833, 820), P("long", 826, 815, exch="hyperliquid")], now_ms=t)
+    ev = w.update([P("long", 833, 833), P("long", 826, 826, exch="hyperliquid")], now_ms=t + 60_000)
+    assert len(ev) == 1 and ev[0].exchanges == ["bybit", "hyperliquid"] and ev[0].count_today == 1
+    w.update([P("long", 833, 820)], now_ms=t + H)                         # 1시간 뒤 다시 손실 구간
+    assert w.update([P("long", 833, 833)], now_ms=t + H + 60_000) == []   # 쿨다운 → 생략
+    w.update([P("long", 833, 820)], now_ms=t + 3 * H)
+    ev = w.update([P("long", 833, 833)], now_ms=t + 3 * H + 120_000)      # 3시간 지남 → 알림
+    assert len(ev) == 1 and ev[0].count_today == 3 and ev[0].exchanges == ["bybit"]
+
+
+def test_cooldown_is_per_origin_and_hip3_coin_name():
+    w = W(cooldown_min=180)
+    t = 1_000 * H
+    w.update([P("long", 100, 98, exch="hyperliquid", coin="xyz:SKHX")], now_ms=t)
+    assert len(w.update([P("long", 100, 100, exch="hyperliquid", coin="xyz:SKHX")], now_ms=t + 1)) == 1
+    w.update([P("long", 100, 102, exch="hyperliquid", coin="xyz:SKHX")], now_ms=t + 2)
+    ev = w.update([P("long", 100, 100, exch="hyperliquid", coin="xyz:SKHX")], now_ms=t + 3)
+    assert len(ev) == 1 and ev[0].origin == "profit"                      # 종류가 다르면 따로

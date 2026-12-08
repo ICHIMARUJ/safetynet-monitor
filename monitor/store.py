@@ -163,6 +163,10 @@ class Store:
         self.set_kv("cleanup_daily0_v1", True)
         return cur.rowcount
 
+    def set_penalty(self, vid: int, penalty: int) -> None:
+        self.db.execute("UPDATE violations SET penalty=? WHERE id=?", (int(penalty), int(vid)))
+        self.db.commit()
+
     def first_fill_ts(self) -> dict[str, int]:
         """거래소별 가장 오래된 체결 시각 (기록이 어디서부터인지 표시용)."""
         rows = self.db.execute("SELECT exchange, MIN(ts) FROM fills GROUP BY exchange")
@@ -199,6 +203,10 @@ class Store:
             "SELECT * FROM plans WHERE status='active' AND exchange=? AND UPPER(coin)=UPPER(?) AND side=?"
             " ORDER BY id DESC LIMIT 1", (exchange, coin, side)).fetchone()
         return self._row_to_plan(r) if r else None
+
+    def set_plan_stop(self, plan_id: int, stop_px: float) -> None:
+        self.db.execute("UPDATE plans SET stop_px=? WHERE id=?", (float(stop_px), int(plan_id)))
+        self.db.commit()
 
     def close_plan(self, plan_id: int, status: str = "done") -> bool:
         cur = self.db.execute(

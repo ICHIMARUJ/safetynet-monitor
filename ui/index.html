@@ -248,6 +248,16 @@ main{container-type:inline-size;container-name:main}
 .portrait{width:250px;flex:none;border:3px solid #F3EBD8;background:repeating-linear-gradient(45deg,#16102A 0 2px,#07060B 2px 5px);display:flex;align-items:center;justify-content:center;overflow:hidden}
 .portrait img,.portrait canvas{width:100%;height:100%;object-fit:contain;background:#000;image-rendering:pixelated}
 .glitch{font-family:'Press Start 2P',monospace;font-size:46px;line-height:1.15;color:#F3EBD8;text-shadow:-3px 0 #FF2E63,3px 0 #2EE6FF;animation:glitch 3s steps(1) infinite}
+.grade{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:8px;font-family:'Space Grotesk';font-weight:700;font-size:14px;flex:none;border:1px solid var(--line2)}
+.grade.A{color:#0A0406;background:var(--okText)}.grade.B{color:var(--okText);border-color:var(--ok)}.grade.C{color:var(--body)}
+.grade.D{color:var(--warnText);border-color:var(--warn)}.grade.F{color:#0A0406;background:var(--warnText)}
+.trow{display:flex;align-items:center;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line);font-size:12.5px}
+.trow:last-child{border-bottom:0}
+.lucky{font-size:10.5px;font-weight:700;color:#0A0406;background:#F2C14E;border-radius:6px;padding:2px 6px;white-space:nowrap}
+.combo{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12.5px;padding:9px 12px;border:1px dashed var(--line2);border-radius:12px;color:var(--body)}
+.bundle{border-left:3px solid #4A3F5E;padding:4px 0 4px 10px;display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:#B9B2C8}
+.bundle .r{display:flex;gap:8px;white-space:nowrap;overflow:hidden}.bundle .r>span:last-child{overflow:hidden;text-overflow:ellipsis}
+.bundle .r.now{color:#F3EBD8}
 .dialog{border:3px solid #F3EBD8;outline:3px solid #07060B;background:#120C1E;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
 .dialog button{min-height:44px;border:2px solid #4A3F5E;background:#07060B;color:#F3EBD8;font-family:'Galmuri11',sans-serif;font-weight:700;font-size:15px;padding:0 16px;text-align:left}
 .blink{animation:blink 1s steps(1) infinite}
@@ -293,6 +303,7 @@ main{container-type:inline-size;container-name:main}
       <button id="jrnBtn"><span style="flex:1">구글 시트 일지 연결…</span><span id="jrnMark" class="mono muted">OFF</span></button>
       <div class="cap" style="display:flex;justify-content:space-between"><span>NOTICE PREVIEW</span><span id="verMark"></span></div>
       <button data-info="breakeven"><i style="width:9px;height:9px;border-radius:50%;display:block;background:var(--ok)"></i><span style="flex:1">본전 도착 알림 (손실 → 본전)</span></button>
+      <button data-info="weekly"><i style="width:9px;height:9px;border-radius:50%;display:block;background:#F2C14E"></i><span style="flex:1">주간 리포트 (일요일 18시)</span></button>
       <button data-info="breakeven_profit"><i style="width:9px;height:9px;border-radius:50%;display:block;background:var(--warn)"></i><span style="flex:1">본전 도착 알림 (익절 → 본전)</span></button>
       <button data-info="journal"><i style="width:9px;height:9px;border-radius:50%;display:block;background:var(--brand2)"></i><span style="flex:1">포지션 정리 · 일지 입력창</span></button>
 
@@ -332,13 +343,14 @@ main{container-type:inline-size;container-name:main}
       <div class="card" style="padding:8px 8px 4px;animation-delay:.26s">
         <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px"><div class="lbl" style="flex:1">POSITIONS <span class="ko" id="posCount"></span></div></div>
         <div style="overflow-x:auto"><table>
-          <thead><tr><th>Market</th><th>Side</th><th>Entry → Mark</th><th>uPnL</th><th>Leverage</th><th>Liq. distance</th><th>Stop</th><th>Plan</th></tr></thead>
+          <thead><tr><th>Market</th><th>Side</th><th>Entry → Mark</th><th>uPnL</th><th>Leverage</th><th>Liq. distance</th><th>Worst case</th><th>Stop</th><th>Plan</th></tr></thead>
           <tbody id="posBody"></tbody>
         </table></div>
+        <div id="comboBox" style="display:flex;flex-direction:column;gap:6px;padding:4px 12px 10px"></div>
       </div>
       <div class="grid two" style="grid-template-columns:1.6fr 1fr">
         <div class="card" style="animation-delay:.32s"><div class="lbl">TODAY <span class="ko">오늘 경고 · UTC 0시 초기화</span></div><div class="tl" id="todayLog" style="margin-top:8px"></div></div>
-        <div class="card" style="animation-delay:.38s"><div class="lbl">7 DAYS <span class="ko">최근 7일 점수</span></div><svg id="weekChart" viewBox="0 0 300 150" preserveAspectRatio="xMidYMid meet" style="width:100%;height:170px;margin-top:14px;overflow:visible"></svg></div>
+        <div class="card" style="animation-delay:.38s"><div class="lbl">TRADES <span class="ko">최근 매매 등급 · 결과가 아니라 과정</span></div><div id="tradeCard" style="margin-top:10px"></div></div>
       </div>
     </section>
 
@@ -357,6 +369,8 @@ main{container-type:inline-size;container-name:main}
         <div class="card"><div class="lbl">MOST EXPENSIVE <span class="ko">가장 비싼 실수 거래</span></div><div id="worst" style="margin-top:10px"></div></div>
       </div>
       <div class="card"><div class="lbl">P&amp;L BY MISTAKE <span class="ko">실수 유형이 낀 거래의 손익 합계</span></div><div id="kindCost" style="margin-top:10px"></div></div>
+      <div class="card"><div class="lbl">TRADES <span class="ko">매매별 등급 · 최대 역행 · 운 좋은 승리 (최근 90일)</span></div>
+        <div id="gradeSum" style="margin-top:14px"></div><div id="tradeList" style="margin-top:10px;max-height:520px;overflow:auto"></div></div>
       <div class="grid three" id="periods"></div>
       <div class="card"><div class="lbl">TREND <span class="ko">유형별 건수 · 2달 전 → 1달 전 → 최근 30일 · 끝은 진입 10회당</span></div><div id="kindTable" style="margin-top:8px"></div></div>
       <div class="card"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><div class="lbl">MONTHLY <span class="ko">월별 실수</span></div><div class="legend" id="legend"></div></div><div id="monthly" style="margin-top:12px"></div></div>
@@ -389,6 +403,17 @@ main{container-type:inline-size;container-name:main}
       </div>
     </section>
   </main>
+</div>
+
+<div class="modal hidden" id="qsModal" role="dialog" aria-modal="true" aria-labelledby="qsTitle">
+  <div class="box" style="width:min(460px,92vw)">
+    <div class="lbl" style="justify-content:flex-start">MENTAL STOP</div>
+    <div id="qsTitle" style="font-family:'Space Grotesk','Malgun Gothic';font-weight:700;font-size:20px">머릿속 손절가 입력</div>
+    <div class="muted" style="font-size:12.5px;line-height:1.7" id="qsInfo"></div>
+    <label class="f">STOP · 손절가<input id="qsInput" class="mono" inputmode="decimal" autocomplete="off"></label>
+    <div class="errs" id="qsErr" role="alert"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="qsCancel">취소</button><button class="btn primary" id="qsSave">저장</button></div>
+  </div>
 </div>
 
 <div class="modal hidden" id="jrnModal" role="dialog" aria-modal="true" aria-labelledby="jrnTitle">
@@ -602,7 +627,11 @@ function renderAuto(a) {
 $('#setBtn').addEventListener('click', async () => {
   if (!toggleMenu($('#setBtn'), $('#setMenu'))) return;
   renderAuto(await api('get_autostart'));
-  api('journal_get').then((j) => { $('#jrnMark').textContent = j.ready ? 'ON' : 'OFF'; $('#jrnMark').style.color = j.ready ? 'var(--brand2)' : ''; });
+  api('journal_get').then((j) => {
+    const bad = j.ready && (j.pending || []).length;
+    $('#jrnMark').textContent = !j.ready ? 'OFF' : bad ? `재시도 ${j.pending.length}일` : 'ON';
+    $('#jrnMark').style.color = !j.ready ? '' : bad ? 'var(--warnText)' : 'var(--brand2)';
+  });
   const kinds = await api('kinds');
   $('#demoList').innerHTML = Object.entries(kinds).map(([k, d]) =>
     `<button data-demo="${k}"><i style="width:9px;height:9px;border-radius:3px;display:block;background:${KIND_COLOR[k]}"></i><span style="flex:1">${esc(d.label)}</span></button>`).join('');
@@ -614,7 +643,8 @@ $('#autoBtn').addEventListener('click', async () => {
 document.querySelectorAll('[data-info]').forEach((b) => b.addEventListener('click', () => {
   $('#setMenu').classList.add('hidden');
   if (window.pywebview) api('demo_info', b.dataset.info);
-  else if (b.dataset.info === 'breakeven') SN.openBreakeven({ exchange: 'bybit', coin: 'ZEC', side: 'long', entry: 697.99, mark: 697.9, worst_pct: 3.2, worst_upnl: -812.4, size: 36.4, origin: 'loss' });
+  else if (b.dataset.info === 'breakeven') SN.openBreakeven({ exchange: 'bybit', coin: 'ZEC', side: 'long', entry: 697.99, mark: 697.9, worst_pct: 3.2, worst_upnl: -812.4, size: 36.4, origin: 'loss', exchanges: ['bybit', 'hyperliquid'], count_today: 3 });
+  else if (b.dataset.info === 'weekly') SN.openWeekly();
   else if (b.dataset.info === 'breakeven_profit') SN.openBreakeven({ exchange: 'bybit', coin: 'ZEC', side: 'short', entry: 702.5, mark: 702.6, worst_pct: 2.4, worst_upnl: 610.8, size: 36.4, origin: 'profit' });
   else SN.openJournal({ key: 'demo', exchange: 'bybit', coin: 'ZEC', side: 'short', pnl: -1236.14, start: Date.now() - 3600e3, end: Date.now(), kinds: [{ kind: 'no_stop', label: '손절 미설정', accent: '#FF55FF' }], emotions: ['평온', '확신', '초조', '불안', '욕심', '복수심', '지루함', '과신', '피로'], journal: false, demo: true });
 }));
@@ -627,7 +657,9 @@ async function openJournalSettings() {
   $('#jrnScript').value = jrn.script; $('#jrnUrl').value = jrn.url; $('#jrnSheet').value = jrn.sheet_url || '';
   $('#jrnSheetRes').textContent = '';
   swSet($('#jrnOn'), jrn.enabled); swSet($('#jrnPrompt'), jrn.prompt);
-  $('#jrnResult').innerHTML = jrn.ready ? '<span class="up">연결됨 · 자동 기록 중</span>' : '';
+  $('#jrnResult').innerHTML = jrn.ready ? `<span class="up">연결됨 · 자동 기록 중</span>`
+    + (jrn.last_ok ? ` <span class="muted">· 마지막 기록 성공 ${ymdhm(jrn.last_ok)} UTC</span>` : '')
+    + ((jrn.pending || []).length ? `<br><span class="down">기록 못 한 날 ${jrn.pending.join(', ')} — 10분마다 다시 시도 중${jrn.last_err ? ` (${esc(jrn.last_err.error).slice(0, 120)})` : ''}</span>` : '') : '';
   $('#jrnModal').classList.remove('hidden'); $('#jrnUrl').focus();
 }
 $('#jrnBtn').addEventListener('click', openJournalSettings);
@@ -636,9 +668,32 @@ $('#jrnSheet').addEventListener('change', async () => {
   $('#jrnScript').value = r.script;
   $('#jrnSheetRes').innerHTML = r.error ? `<span class="down">✕ ${esc(r.error)}</span>` : (r.sheet_url ? '<span class="up">✓ 코드에 시트 주소를 넣었음 — 코드를 다시 복사</span>' : '');
 });
+// ------------------------------------------------------------ 머릿속 손절가 빠른 입력
+let qsCtx = null;
+function openQuickStop(ctx) {
+  qsCtx = ctx;
+  const name = ctx.coin.includes(':') ? ctx.coin.split(':')[1] : ctx.coin;
+  $('#qsInfo').innerHTML = `<b style="color:var(--text)">${esc(name)} ${ctx.side.toUpperCase()}</b> · ${EXCH[ctx.exchange] || ctx.exchange} · 평단 ${px(ctx.entry)} · 현재 ${px(ctx.mark)}<br>
+    손절 주문을 걸지 않아도 이 가격을 지나면 경고한다. 이 포지션은 '손절 주문 없음' 경고에서 빠지고, 최악의 경우 손실도 이 가격 기준으로 계산한다.${ctx.vid ? '<br>경고 10분 안에 입력하면 그 경고의 감점을 돌려받는다.' : ''}`;
+  $('#qsErr').textContent = ''; $('#qsInput').value = '';
+  $('#qsModal').classList.remove('hidden'); $('#qsInput').focus();
+}
+async function saveQuickStop() {
+  if (!qsCtx) return;
+  const r = await api('quick_stop', qsCtx.exchange, qsCtx.coin, qsCtx.side, $('#qsInput').value, qsCtx.vid || 0);
+  if (!r || !r.ok) { $('#qsErr').textContent = (r && r.error) || '저장 실패'; return; }
+  $('#qsModal').classList.add('hidden');
+  const done = qsCtx.onDone; qsCtx = null;
+  if (done) done(r); else refresh();
+}
+$('#qsSave').addEventListener('click', saveQuickStop);
+$('#qsInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveQuickStop(); });
+$('#qsCancel').addEventListener('click', () => $('#qsModal').classList.add('hidden'));
+$('#posBody').addEventListener('click', (e) => { const b = e.target.closest('[data-qs]'); if (b) openQuickStop(JSON.parse(b.dataset.qs)); });
+
 $('#jrnClose').addEventListener('click', () => $('#jrnModal').classList.add('hidden'));
 $('#jrnModal').addEventListener('click', (e) => { if (e.target.id === 'jrnModal') $('#jrnModal').classList.add('hidden'); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#jrnModal').classList.add('hidden'); $('#setupModal').classList.add('hidden'); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('#jrnModal').classList.add('hidden'); $('#setupModal').classList.add('hidden'); $('#qsModal').classList.add('hidden'); } });
 $('#jrnCopy').addEventListener('click', async () => {
   const t = $('#jrnScript');
   try { await navigator.clipboard.writeText(t.value); } catch (_) { t.select(); document.execCommand('copy'); }
@@ -777,6 +832,7 @@ function renderDash(s) {
   if ($('#dial').dataset.k !== lk) { $('#dial').dataset.k = lk; dial($('#dial'), tot.leverage, s.limits ? s.limits.account : tot.lev_limit || 20); }
 
   const pos = s.positions || [];
+  const riskLim = s.limits ? s.limits.risk : 2;
   $('#posCount').textContent = `포지션 ${pos.length}개`;
   const liqMin = s.limits ? s.limits.liq : 10;
   $('#posBody').innerHTML = pos.length ? pos.map((p) => {
@@ -792,9 +848,16 @@ function renderDash(s) {
       <td class="mono ${p.upnl < 0 ? 'down' : 'up'}">${usdS(p.upnl)}</td>
       <td class="mono ${p.lev_warn ? 'down' : ''}">${p.leverage != null ? num(p.leverage, 1) + 'x' : '—'} <span class="muted">/ ${p.lev_limit}</span></td>
       <td class="mono ${p.liq_warn ? 'down' : ''}">${p.liq_dist != null ? num(p.liq_dist, 1) + '%' : '—'}${p.liq_dist != null ? `<span class="meter ${p.liq_warn ? 'bad' : ''}"><i style="width:${liqW}%"></i></span>` : ''}</td>
-      <td class="mono ${noStop ? 'down' : ''}" style="${noStop ? 'font-weight:700' : ''}">${p.stop != null ? px(p.stop) : p.plan_stop != null ? px(p.plan_stop) + ' <span class="muted">(계획)</span>' : '없음'}</td>
+      <td class="mono ${p.worst && p.worst.pct > riskLim ? 'down' : ''}" title="${p.worst ? esc(WORST_BASIS[p.worst.basis] + ' ' + px(p.worst.px)) : ''}">${p.worst ? `−${usd(p.worst.loss, 0)} <span class="muted">${num(p.worst.pct, 1)}%${p.worst.basis === 'liq' ? ' · 청산' : ''}</span>` : '—'}</td>
+      <td class="mono ${noStop ? 'down' : ''}" style="${noStop ? 'font-weight:700' : ''}">${p.stop != null ? px(p.stop) : p.plan_stop != null ? px(p.plan_stop) + ' <span class="muted">(계획)</span>' : `없음 <button class="btn small" style="margin-left:6px" data-qs="${esc(JSON.stringify({ exchange: p.exchange, coin: p.coin, side: p.side, mark: p.mark, entry: p.entry }))}">손절가 입력</button>`}</td>
       <td>${p.plan_id ? `<span class="chip ok">#${p.plan_id}</span>` : '<span class="muted">—</span>'}</td></tr>`;
-  }).join('') : `<tr><td colspan="8" class="empty">열린 포지션 없음</td></tr>`;
+  }).join('') : `<tr><td colspan="9" class="empty">열린 포지션 없음</td></tr>`;
+  $('#comboBox').innerHTML = (s.combined || []).map((g) => `<div class="combo"><span class="tag ghost">합산</span><b>${esc(g.coin)}</b><span class="side-pill ${g.side}">${g.side.toUpperCase()}</span>
+    <span class="muted">${g.exchanges.map((x) => EXCH[x] || x).join(' + ')}</span>
+    <span>노출 <b class="mono">${usd(g.notional, 0)}</b>${g.of_total != null ? ` <span class="muted">(총 자본의 ${num(g.of_total, 1)}배)</span>` : ''}</span>
+    <span>미실현 <b class="mono ${g.upnl < 0 ? 'down' : 'up'}">${usdS(g.upnl)}</b></span>
+    ${g.worst_loss != null ? `<span>최악의 경우 <b class="mono down">−${usd(g.worst_loss, 0)}</b> <span class="muted">(총 자본의 ${num(g.worst_pct, 1)}%)</span></span>` : ''}
+    <span class="muted" style="font-size:11.5px">같은 가격 움직임에 두 계좌가 함께 움직임</span></div>`).join('');
 
   const today = s.today || [];
   $('#todayLog').innerHTML = today.length ? today.slice(0, 12).map((v) =>
@@ -802,15 +865,24 @@ function renderDash(s) {
      <span style="font-size:13px;color:var(--body);line-height:1.5"><span class="tag" style="background:${KIND_COLOR[v.kind]};margin-right:6px">${esc(v.kind_label)}</span>${esc(v.message)}</span><span class="mono down" style="font-size:12px">−${v.penalty}</span></div>`).join('')
     : `<div class="empty">오늘은 경고 없음 — 이대로 가자</div>`;
 
-  const week = s.week || [];
-  const W = 300, H = 150, bw = W / Math.max(week.length, 1);
-  $('#weekChart').innerHTML = `<line x1="0" y1="${H - 20 - 0.8 * 110}" x2="${W}" y2="${H - 20 - 0.8 * 110}" stroke="rgba(255,255,255,.15)" stroke-dasharray="3 4"/>` +
-    week.map((d, i) => {
-      const hh = Math.max(3, d.score / max * 110), x = i * bw + bw * .22, w = bw * .56, c = d.score >= 80 ? THEMES[theme].ok : THEMES[theme].warn;
-      return `<rect x="${x}" y="${H - 20 - hh}" width="${w}" height="${hh}" rx="5" fill="${c}" opacity="${i === week.length - 1 ? 1 : .55}"><title>${d.day} · ${d.score}점</title></rect>
-        <text x="${x + w / 2}" y="${H - 20 - hh - 6}" text-anchor="middle" font-size="10" fill="rgba(255,255,255,.6)" font-family="JetBrains Mono">${d.score}</text>
-        <text x="${x + w / 2}" y="${H - 4}" text-anchor="middle" font-size="9.5" fill="rgba(255,255,255,.35)" font-family="JetBrains Mono">${i === week.length - 1 ? 'TODAY' : d.day}</text>`;
-    }).join('');
+  $('#tradeCard').innerHTML = tradeCardHtml(s.trades);
+}
+const WORST_BASIS = { stop: '손절 주문', plan: '계획 손절가', liq: '손절 없음 → 청산가' };
+function tradeRowHtml(t, wide) {
+  const name = t.coin.includes(':') ? t.coin.split(':')[1] : t.coin;
+  const mae = t.mae && t.mae.mae_usd != null ? `<span class="muted mono" style="white-space:nowrap;font-size:11.5px" title="매매 중 가장 크게 밀렸던 미실현 손실${t.mae.est ? ' (시세로 추정)' : ''}">${wide ? '최대 ' : ''}−${usd(t.mae.mae_usd, 0)}${t.mae.mae_eq_pct != null ? ` · ${num(t.mae.mae_eq_pct, 1)}%` : ''}${t.mae.est ? '*' : ''}</span>` : '';
+  return `<div class="trow"><span class="grade ${t.grade}">${t.grade}</span>
+    <span style="min-width:${wide ? 150 : 96}px"><b>${esc(name)}</b> <span class="side-pill ${t.side}" style="font-size:10px">${t.side === 'long' ? 'L' : 'S'}</span>${wide ? ` <span class="muted" style="font-size:11px">${EXCH[t.exchange] || t.exchange}</span>` : ''}</span>
+    <span class="mono ${t.pnl < 0 ? 'down' : 'up'}" style="min-width:86px">${usdS(t.pnl, 0)}</span>
+    ${t.lucky ? '<span class="lucky" title="수익으로 끝났지만 중간에 크게 잃을 뻔한 매매">운 좋은 승리</span>' : ''}
+    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)">${wide ? esc((t.rules || []).join(' · ') || '규칙 위반 없음') : ''}</span>
+    ${mae}${wide ? `<span class="mono muted" style="font-size:11px;min-width:96px;text-align:right">${ymdhm(t.end).slice(5)}</span>` : ''}</div>`;
+}
+function tradeCardHtml(tr) {
+  if (!tr || !tr.rows || !tr.rows.length) return '<div class="empty">끝난 매매가 아직 없음</div>';
+  return `<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px"><span class="grade ${tr.letter}" style="width:40px;height:40px;font-size:22px;border-radius:12px">${tr.letter}</span>
+    <div style="font-size:12.5px;line-height:1.5"><b>최근 ${tr.n}건 평균 ${num(tr.gpa, 1)}</b> <span class="muted">/ 4.0</span><br><span class="muted">A 위반 없음 · B 가벼움 · C 보통 · D 많음 · F 청산·심각</span></div></div>
+    ${tr.rows.slice(0, 6).map((t) => tradeRowHtml(t, false)).join('')}`;
 }
 const KINDS_LABEL = { no_stop: '손절 미설정', revenge: '복구 매매', fomo: 'FOMO', oversize: '사이즈/레버리지', impulse: '뇌동매매', overconfident: '승리 후 과신', hope_hold: '근거 없는 홀딩', liquidation: '강제 청산' };
 
@@ -863,6 +935,15 @@ function renderHistory() {
   const kinds = h.kinds, keys = Object.keys(kinds), P = h.periods, p = P[period], c = p.cost;
   $('#periodTabs').innerHTML = P.map((x, i) => `<button data-p="${i}" aria-pressed="${i === period}">${x.label}</button>`).join('');
   const since = Object.entries(h.since || {}).map(([n, t]) => `${EXCH[n] || n} ${ymdhm(t).slice(0, 10)}~`).join(' · ');
+  const gs = h.grades || {}, gmax = Math.max(1, ...Object.values(gs.dist || { A: 0 }));
+  $('#gradeSum').innerHTML = gs.n ? `<div style="display:flex;gap:22px;flex-wrap:wrap;align-items:center">
+      <div style="display:flex;align-items:center;gap:12px"><span class="grade ${gs.letter}" style="width:46px;height:46px;font-size:26px;border-radius:13px">${gs.letter}</span>
+        <div style="font-size:12.5px;line-height:1.6"><b>최근 30일 ${gs.n}건 평균 ${num(gs.gpa, 2)}</b> <span class="muted">/ 4.0</span><br><span class="muted">등급 = 그 매매에 걸린 규칙 감점 합 (규칙마다 한 번)</span></div></div>
+      <div style="display:flex;gap:8px;align-items:flex-end;height:54px">${Object.entries(gs.dist).map(([g, n]) => `<div style="display:flex;flex-direction:column;align-items:center;gap:4px"><span class="mono muted" style="font-size:10.5px">${n}</span><i style="display:block;width:22px;height:${Math.max(2, n / gmax * 34)}px;border-radius:5px;background:${g === 'A' || g === 'B' ? 'var(--ok)' : g === 'C' ? 'var(--line2)' : 'var(--warn)'}"></i><span class="mono" style="font-size:11px">${g}</span></div>`).join('')}</div>
+      <div style="font-size:12.5px;line-height:1.6;max-width:380px">${gs.lucky_n ? `<span class="lucky">운 좋은 승리 ${gs.lucky_n}건</span> 합계 <b class="up mono">${usdS(gs.lucky_pnl, 0)}</b><br><span class="muted">수익으로 끝났지만 중간에 자본의 큰 몫을 잃을 뻔한 매매. 이 수익은 실력보다 운의 몫이 크다.</span>` : '<span class="muted">운 좋은 승리 없음 — 이긴 매매 중 크게 밀렸던 것이 없음</span>'}</div></div>`
+    : '<div class="empty">끝난 매매가 아직 없음</div>';
+  $('#tradeList').innerHTML = (h.trades || []).map((t) => tradeRowHtml(t, true)).join('') +
+    ((h.trades || []).some((t) => t.mae && t.mae.est) ? '<div class="muted" style="font-size:11px;margin-top:8px">* 감시 기록 전 매매는 그 기간 시세 최고·최저가와 최대 보유 수량으로 추정 (실제보다 조금 크게 나올 수 있음)</div>' : '');
   $('#histNote').innerHTML = `기록 ${since || '없음'} · 거래 = 포지션을 열어 0 으로 닫기까지 · 그 거래 중 경고가 1건이라도 있으면 "실수 거래" <span class="tag ghost">소급</span> = 체결 기록으로 과거 계산`;
 
   $('#vsBox').innerHTML = statBlock('실수 없는 거래', c.clean, true) + `<span class="mid">VS</span>` + statBlock('실수 거래', c.mistake, false);
@@ -995,6 +1076,7 @@ function renderPopup(a) {
           <div class="glitch"><div>${esc(m.t1)}</div><div>${esc(m.t2)}</div></div>
           <div style="font-size:22px;font-weight:700;color:#fff">${esc(m.ko)}</div>
           <div style="font-size:14px;color:#E4DDF0;line-height:1.5">${esc(a.message)}</div>
+          ${bundleHtml(a)}
         </div>
       </div>
       <div class="dialog" style="box-shadow:0 0 0 6px ${acc}">
@@ -1002,15 +1084,35 @@ function renderPopup(a) {
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <button data-choice="0" style="border-color:${acc};color:${acc}"><span class="blink">▸</span> 예 — ${esc(m.choices[0])}</button>
           <button data-choice="1">▸ 예 — ${esc(m.choices[1])}</button>
+          ${a.rule === 'no_stop' && a.position && !a.demo ? '<button id="qsPop" style="border-color:#55FFFF;color:#55FFFF">▸ 머릿속 손절가 적기</button>' : ''}
         </div>
+        <div id="qsPopRes" style="font-size:13px;color:#55FFFF"></div>
       </div></div>`;
   }
   if (a.image && a.kind !== 'liquidation') pixelate(a.image, $('#pix'));
+  const qb = $('#qsPop');
+  if (qb) qb.onclick = (e) => {
+    e.stopPropagation();
+    openQuickStop({ ...a.position, vid: a.id, onDone: (r) => {
+      qb.remove();
+      $('#qsPopRes').textContent = `저장됨 — 손절가 ${px(r.stop)} 를 지나면 경고` + (r.refunded ? ` · 감점 ${r.refunded}점 돌려받음` : '');
+    } });
+  };
   pop.onclick = (e) => {
     const b = e.target.closest('[data-choice]'); if (!b) return;
     if (window.pywebview) api('popup_choice', a.id || 0, Number(b.dataset.choice));
     else pop.classList.add('hidden');
   };
+}
+
+// 같은 포지션에서 몇 분 사이 이어진 경고 (위험이 커지는 흐름을 한눈에)
+function bundleHtml(a) {
+  const b = a.bundle || [];
+  if (b.length < 2) return '';
+  const mins = Math.max(1, Math.round((b[b.length - 1].ts - b[0].ts) / 60000));
+  const strip = (m) => m.replace(/^\[[^\]]+\]\s+\S+\s+(LONG|SHORT)?\s*/, '');
+  const rows = b.slice(-4).map((v) => `<div class="r${v.id === a.id ? ' now' : ''}"><span class="mono">${hm(v.ts).slice(0, 5)}</span><span class="mono" style="min-width:26px">${v.penalty ? '−' + v.penalty : '·'}</span><span>${esc(v.rule_label)} — ${esc(strip(v.message))}</span></div>`).join('');
+  return `<div class="bundle"><span class="ps" style="font-size:9px">SAME POSITION · ${mins}분 동안 ${b.length}건${b.length > 4 ? ' (최근 4건)' : ''}</span>${rows}</div>`;
 }
 
 // 도트 필터: 긴 변 96칸으로 줄인 뒤 채널당 6단계로 색을 줄여 픽셀 아이콘처럼 만든다
@@ -1052,7 +1154,7 @@ function renderBreakeven(e) {
         base: 18, peak: 66, c0: t.ok, c1: t.warn, end: t.ok, txt: t.warnText, sign: '−',
         tip: '버텨서 돌아왔다면 손절가를 본전 근처로 올리고, 진입 근거가 깨졌다면 지금이 손실 없이 정리할 수 있는 자리다.' };
   const pop = showInfo(`<div class="info-in">
-    <div class="eyebrow"><span class="live"><span class="pulse"></span>NOTICE · 감점 없음</span><span>${EXCH[e.exchange] || e.exchange}</span></div>
+    <div class="eyebrow"><span class="live"><span class="pulse"></span>NOTICE · 감점 없음</span><span>${(e.exchanges && e.exchanges.length ? e.exchanges : [e.exchange]).map((x) => EXCH[x] || x).join(' · ')}${e.count_today > 1 ? ` · 오늘 ${e.count_today}번째 복귀` : ''}</span></div>
     <div><div class="be-big">BREAKEVEN</div><div style="font-size:19px;font-weight:700;margin-top:12px">${C.title}</div></div>
     <div class="card" style="opacity:1;transform:none;animation:none;display:grid;grid-template-columns:1fr 1fr;gap:14px">
       <div><div class="lbl">POSITION</div><div style="font-size:22px;font-weight:700;margin-top:6px">${esc(name)} <span class="side-pill ${e.side}">${side}</span></div></div>
@@ -1072,6 +1174,39 @@ function renderBreakeven(e) {
   pop.querySelector('#beOpen').onclick = async () => { if (window.pywebview) await api('show_main'); closeInfo(); };
 }
 
+// ------------------------------------------------------------ 주간 리포트
+function renderWeekly(r) {
+  const t = r.trades, g = r.grades, gp = r.prev_grades, m = r.mistakes;
+  const d = (a, b) => a == null || b == null ? '' : a > b + 0.05 ? '<span class="up">▲</span>' : a < b - 0.05 ? '<span class="down">▼</span>' : '<span class="muted">=</span>';
+  const kmax = Math.max(1, ...m.kinds.map((k) => k.n));
+  const pop = showInfo(`<div class="info-in" style="gap:16px">
+    <div class="eyebrow"><span class="live"><span class="pulse"></span>WEEKLY REPORT</span><span>${ymdhm(r.start).slice(5, 10)} ~ ${ymdhm(r.end).slice(5, 10)} · ${esc(r.week)}</span></div>
+    <div style="font-family:'Space Grotesk','Malgun Gothic';font-weight:700;font-size:26px">지난 7일</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+      <div class="card" style="opacity:1;transform:none;animation:none;padding:14px"><div class="lbl">P&amp;L</div><div class="mono ${t.pnl < 0 ? 'down' : 'up'}" style="font-size:20px;margin-top:6px">${usdS(t.pnl, 0)}</div><div class="muted" style="font-size:11.5px;margin-top:4px">${t.n}건 · 승률 ${t.win_rate ?? '—'}%</div></div>
+      <div class="card" style="opacity:1;transform:none;animation:none;padding:14px"><div class="lbl">GRADE</div><div style="display:flex;align-items:center;gap:8px;margin-top:6px">${g.letter ? `<span class="grade ${g.letter}">${g.letter}</span>` : ''}<span class="mono" style="font-size:18px">${g.gpa ?? '—'}</span> ${d(g.gpa, gp.gpa)}</div><div class="muted" style="font-size:11.5px;margin-top:4px">지난주 ${gp.gpa ?? '—'}</div></div>
+      <div class="card" style="opacity:1;transform:none;animation:none;padding:14px"><div class="lbl">MISTAKES</div><div class="mono" style="font-size:20px;margin-top:6px">${m.n}건 ${d(m.prev_n, m.n)}</div><div class="muted" style="font-size:11.5px;margin-top:4px">지난주 ${m.prev_n}건</div></div>
+    </div>
+    ${r.lines.length ? `<div style="display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:1.6">${r.lines.map((x) => `<div>▸ ${esc(x)}</div>`).join('')}</div>` : ''}
+    <div><div class="lbl" style="margin-bottom:8px">BY MISTAKE <span class="ko">건수 · 그 실수가 낀 매매 손익</span></div>
+      ${m.kinds.length ? m.kinds.map((k) => `<div style="display:flex;align-items:center;gap:10px;font-size:12.5px;padding:4px 0"><span style="width:138px;flex:none;white-space:nowrap;display:flex;align-items:center;gap:7px"><i style="width:7px;height:7px;border-radius:50%;flex:none;background:${KIND_COLOR[k.kind]}"></i>${esc(k.label)}</span>
+        <span style="flex:1;height:6px;border-radius:4px;background:var(--line)"><i style="display:block;height:100%;border-radius:4px;width:${k.n / kmax * 100}%;background:${KIND_COLOR[k.kind]}"></i></span>
+        <span class="mono" style="min-width:34px;text-align:right">${k.n}</span><span class="mono ${k.pnl < 0 ? 'down' : 'up'}" style="min-width:84px;text-align:right">${k.trades ? usdS(k.pnl, 0) : '—'}</span></div>`).join('') : '<div class="muted" style="font-size:13px">이번 주 실수 없음</div>'}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="card" style="opacity:1;transform:none;animation:none;padding:14px"><div class="lbl">LUCKY WINS <span class="ko">운 좋은 승리</span></div>
+        ${r.lucky_n ? `<div class="mono up" style="font-size:18px;margin-top:6px">${r.lucky_n}건 ${usdS(r.lucky_pnl, 0)}</div>${r.lucky.map((x) => `<div class="muted" style="font-size:11.5px;margin-top:4px">${esc(x.coin.split(':').pop())} ${x.side === 'long' ? 'L' : 'S'} ${usdS(x.pnl, 0)} · 최대 −${num(x.mae.mae_eq_pct, 1)}%</div>`).join('')}` : '<div class="muted" style="font-size:12.5px;margin-top:6px">없음</div>'}</div>
+      <div class="card" style="opacity:1;transform:none;animation:none;padding:14px"><div class="lbl">CLOSEST CALL <span class="ko">가장 위험했던 순간</span></div>
+        ${r.scariest ? `<div style="font-size:13px;margin-top:6px;line-height:1.6"><b>${esc(r.scariest.coin.split(':').pop())} ${r.scariest.side === 'long' ? '롱' : '숏'}</b> 매매 중 <b class="down mono">−${usd(r.scariest.mae.mae_usd, 0)}</b> (자본의 ${num(r.scariest.mae.mae_eq_pct, 1)}%) 까지 밀림 → 결과 <span class="mono ${r.scariest.pnl < 0 ? 'down' : 'up'}">${usdS(r.scariest.pnl, 0)}</span></div>` : ''}
+        ${r.top_risk ? `<div class="muted" style="font-size:11.5px;margin-top:6px;line-height:1.5">최악의 경우 손실 경고 최대: 자본의 ${num(r.top_risk.pct, 1)}%</div>` : ''}
+        ${!r.scariest && !r.top_risk ? '<div class="muted" style="font-size:12.5px;margin-top:6px">기록 없음</div>' : ''}</div>
+    </div>
+    <div class="muted" style="font-size:12px;line-height:1.6">실수 없는 매매 ${t.clean_n}건 ${usdS(t.clean_pnl, 0)} · 실수가 낀 매매 ${t.dirty_n}건 ${usdS(t.dirty_pnl, 0)}</div>
+    <div style="display:flex;gap:10px;margin-top:auto"><button class="btn" id="wkOpen" style="flex:1;justify-content:center">실수 기록 열기</button><button class="btn primary" id="wkOk" style="flex:1;justify-content:center">확인</button></div>
+  </div>`);
+  pop.querySelector('#wkOk').onclick = closeInfo;
+  pop.querySelector('#wkOpen').onclick = async () => { if (window.pywebview) await api('show_main'); closeInfo(); };
+}
+
 // ------------------------------------------------------------ 포지션 정리 · 일지 입력
 function renderJournal(t) {
   const name = t.coin.split(':').pop(), side = t.side === 'long' ? 'LONG' : 'SHORT';
@@ -1083,7 +1218,8 @@ function renderJournal(t) {
     <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:12px">
       <div style="font-size:24px;font-weight:700">${esc(name)} <span class="side-pill ${t.side}">${side}</span></div>
       <div class="big ${t.pnl < 0 ? 'down' : 'up'}" style="margin:0;font-size:38px" id="jPnl"></div></div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px">${t.kinds.length ? t.kinds.map((k) => `<span class="tag" style="background:${k.accent}">${esc(k.label)}</span>`).join('') : '<span class="chip ok">실수 없이 끝낸 거래</span>'}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${t.grade ? `<span class="grade ${t.grade}" title="매매 등급">${t.grade}</span>` : ''}${t.kinds.length ? t.kinds.map((k) => `<span class="tag" style="background:${k.accent}">${esc(k.label)}</span>`).join('') : '<span class="chip ok">실수 없이 끝낸 거래</span>'}${t.lucky ? '<span class="lucky">운 좋은 승리</span>' : ''}</div>
+    ${t.mae && t.mae.mae_usd ? `<div class="muted" style="font-size:12.5px;line-height:1.6">매매 중 가장 크게 밀렸던 순간 <b class="down mono">−${usd(t.mae.mae_usd, 0)}</b>${t.mae.mae_eq_pct != null ? ` (자본의 ${num(t.mae.mae_eq_pct, 1)}%)` : ''}${t.lucky ? ' — 결과는 수익이지만 같은 방식이 반복되면 언젠가 큰 손실이 된다.' : ''}</div>` : ''}
     <div><div class="lbl" style="margin-bottom:10px">EMOTION <span class="ko">진입할 때 감정</span></div><div class="emo">${t.emotions.map((x) => `<button data-e="${esc(x)}" aria-pressed="false">${esc(x)}</button>`).join('')}</div></div>
     <label class="f">MEMO · 왜 들어갔나 / 무엇을 배웠나<textarea id="jMemo" rows="3" maxlength="500"></textarea></label>
     <div class="result" id="jRes" role="status">${t.journal ? '' : '<span class="muted">구글 시트 일지가 아직 연결되지 않음 — ⚙ 설정 → 구글 시트 일지 연결</span>'}</div>
@@ -1146,6 +1282,7 @@ window.SN = {
   async openPopup(id) { const a = await api('alert', id); if (a) renderPopup(a); },
   async openDemo(kind) { renderPopup(await api('demo_payload', kind)); },
   async openBreakeven(e) { applyTheme(await api('get_theme')); renderBreakeven(e); },
+  async openWeekly() { const r = await api('weekly_report'); applyTheme(r.theme); renderWeekly(r); },
   async openJournal(t) { applyTheme(await api('get_theme')); renderJournal(t); },
 };
 window.showTab = showTab;
