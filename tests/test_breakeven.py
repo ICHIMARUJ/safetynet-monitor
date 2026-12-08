@@ -37,12 +37,56 @@ def test_short_loss_then_back_and_rearm():
     assert len(w.update([P("short", 700, 699)])) == 1
 
 
-def test_profit_only_never_alerts_and_averaging_uses_new_entry():
+def test_averaging_uses_new_entry():
     w = W()
-    assert w.update([P("long", 100, 105)]) == [] and w.update([P("long", 100, 100)]) == []
     w.update([P("long", 100, 97)])                          # -3% 무장
     assert w.update([P("long", 98.5, 98.0)]) == []          # 물타기로 평단 98.5, 아직 아래
-    assert len(w.update([P("long", 98.5, 98.5)])) == 1      # 새 평단 복귀 시 알림
+    ev = w.update([P("long", 98.5, 98.5)])                  # 새 평단 복귀 시 알림
+    assert len(ev) == 1 and ev[0].origin == "loss"
+
+
+def test_long_profit_then_back_to_entry():
+    w = W()
+    assert w.update([P("long", 100, 100.5)]) == []         # +0.5% : 아직 이익 구간 아님
+    assert w.update([P("long", 100, 100.5)]) == [] and w.update([P("long", 100, 100.02)]) == []  # 무장 전 본전 → 없음
+    w.update([P("long", 100, 101.2)])                       # +1.2% 무장
+    w.update([P("long", 100, 103)])                         # 최고 +3%
+    ev = w.update([P("long", 100, 100.04)])                 # 평단 +0.04% 이내 → 알림
+    assert len(ev) == 1 and ev[0].origin == "profit" and ev[0].worst_pct == 3.0 and ev[0].worst_upnl == 30
+    assert w.update([P("long", 100, 99.5)]) == []           # 한 번만
+    assert w.update([P("long", 100, 100.03)]) == []
+
+
+def test_short_profit_then_back_and_gap_through_entry():
+    w = W()
+    w.update([P("short", 700, 690)])                        # 숏 +1.4% (가격 하락)
+    ev = w.update([P("short", 700, 699.8)])
+    assert len(ev) == 1 and ev[0].origin == "profit" and ev[0].side == "short"
+    w.update([P("short", 700, 680)])                        # 다시 이익 구간 → 재무장
+    ev = w.update([P("short", 700, 712)])                   # 한 번에 손실 구간까지 급등 → 이익→본전 알림
+    assert [e.origin for e in ev] == ["profit"]
+    ev = w.update([P("short", 700, 700)])                   # 손실 → 본전
+    assert [e.origin for e in ev] == ["loss"]
+
+
+def test_no_double_alert_when_both_armed_at_entry():
+    w = W()
+    w.update([P("long", 100, 102)])                         # 이익 무장
+    w.update([P("long", 100, 98)])                          # 급락: 이익→본전 알림 + 손실 무장
+    w.update([P("long", 100, 102)])                         # 급등: 손실→본전 알림 + 이익 재무장
+    ev = w.update([P("long", 100, 100)])                    # 정확히 평단 → 한 번만
+    assert len(ev) == 1
+    assert w.update([P("long", 100, 100)]) == []
+
+
+def test_profit_alert_can_be_turned_off_and_old_state_upgrades():
+    w = BreakevenWatch(deep_merge(DEFAULTS, {"rules": {"breakeven": {"from_profit": False}}}))
+    w.update([P("long", 100, 105)])
+    assert w.update([P("long", 100, 100)]) == []
+    old = {"bybit:ZEC:long": {"armed": True, "worst": 2.0, "worst_upnl": -20}}   # 1.0.2 저장 상태
+    w = BreakevenWatch(deep_merge(DEFAULTS, {}), old)
+    ev = w.update([P("long", 100, 100)])
+    assert len(ev) == 1 and ev[0].origin == "loss" and w.state["bybit:ZEC:long"]["p_armed"] is False
 
 
 def test_state_kept_when_exchange_poll_fails_and_cleared_when_closed():

@@ -130,8 +130,12 @@ class App:
     # ------------------------------------------------------------ 본전 알림 · 일지 입력창
     def on_breakeven(self, e: dict) -> None:
         side = "롱" if e["side"] == "long" else "숏"
-        self.notify(f"본전 도착 · {e['coin'].split(':')[-1]} {side}",
-                    f"평단 {e['entry']:g} 복귀 (최대 -{e['worst_pct']}% 까지 밀렸었음)")
+        if e.get("origin") == "profit":
+            self.notify(f"익절 구간 → 본전 · {e['coin'].split(':')[-1]} {side}",
+                        f"평단 {e['entry']:g} 까지 밀려옴 (최대 +{e['worst_pct']}% 이익이었음)")
+        else:
+            self.notify(f"본전 도착 · {e['coin'].split(':')[-1]} {side}",
+                        f"평단 {e['entry']:g} 복귀 (최대 -{e['worst_pct']}% 까지 밀렸었음)")
         self.open_info(f"SN.openBreakeven({json.dumps(e, ensure_ascii=False)})", 560, 520)
 
     def on_trade_closed(self, t: dict) -> None:
@@ -140,7 +144,10 @@ class App:
     def demo_info(self, which: str) -> None:
         if which == "breakeven":
             self.on_breakeven({"exchange": "bybit", "coin": "ZEC", "side": "long", "entry": 697.99,
-                               "mark": 697.9, "worst_pct": 3.2, "worst_upnl": -812.4, "size": 36.4})
+                               "mark": 697.9, "worst_pct": 3.2, "worst_upnl": -812.4, "size": 36.4, "origin": "loss"})
+        elif which == "breakeven_profit":
+            self.on_breakeven({"exchange": "bybit", "coin": "ZEC", "side": "short", "entry": 702.5,
+                               "mark": 702.6, "worst_pct": 2.4, "worst_upnl": 610.8, "size": 36.4, "origin": "profit"})
         else:
             self.on_trade_closed({"key": "demo", "exchange": "bybit", "coin": "ZEC", "side": "short",
                                   "pnl": -1236.14, "start": int(time.time() * 1000) - 3_600_000,

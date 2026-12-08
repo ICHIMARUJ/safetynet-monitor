@@ -160,7 +160,9 @@ class Monitor(threading.Thread):
             evs = self.breakeven.update([p for s in snaps for p in s.positions], ok)
             store.set_kv("breakeven_state", self.breakeven.state)
             for e in evs:
-                self.log(f"본전 복귀 [{e.exchange}] {e.coin} {e.side} 평단 {e.entry} (최대 -{e.worst_pct}%)")
+                way = "이익→본전" if e.origin == "profit" else "손실→본전"
+                sign = "+" if e.origin == "profit" else "-"
+                self.log(f"본전 복귀 [{e.exchange}] {e.coin} {e.side} {way} 평단 {e.entry} (최대 {sign}{e.worst_pct}%)")
                 self._safe(self.on_breakeven, e.__dict__)
         # 거래 종료 → 감정·메모 입력창
         self._closed_trades(store, snaps, new_fills)

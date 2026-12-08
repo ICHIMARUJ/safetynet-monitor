@@ -36,8 +36,10 @@ DEFAULTS: dict[str, Any] = {
         "event_entry": {"before_min": 30, "after_min": 5, "extra": []},
         # 승리 후 과신: 최근 청산 win_streak 건 연속 수익 직후, 평소의 size_multiple 배 넘는 진입
         "overconfident": {"win_streak": 3, "size_multiple": 1.5},
-        # 본전 알림(감점 없음): 평단 대비 min_loss_pct % 이상 불리했다가 평단 ± tolerance_pct % 로 돌아오면 알림
-        "breakeven": {"enabled": True, "min_loss_pct": 1.0, "tolerance_pct": 0.05},
+        # 본전 알림(감점 없음): 평단 대비 min_loss_pct % 이상 불리했다가, 또는 min_profit_pct % 이상 유리했다가
+        # 평단 ± tolerance_pct % 로 돌아오면 알림 (from_profit: 이익 → 본전 알림 켜기)
+        "breakeven": {"enabled": True, "min_loss_pct": 1.0, "min_profit_pct": 1.0, "from_profit": True,
+                      "tolerance_pct": 0.05},
     },
     "ui": {"theme": "akira"},
     "update": {"auto": True},           # 새 버전이 있으면 자동 설치 후 재시작 (False: 확인만)           # akira | lime | ocean (앱의 테마 메뉴에서 바꾸면 data 폴더에 저장)
